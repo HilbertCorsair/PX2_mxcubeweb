@@ -978,8 +978,12 @@ class Queue(ComponentBase):
         processing_params.cell_c = params.get("cellC", "")
         processing_params.cell_gamma = params.get("cellGamma", "")
 
-        ftype = HWR.beamline.detector.get_property("file_suffix")
-        ftype = ftype if ftype else ".?"
+        # Detector yamls are inconsistent about the key: PX2's uses "fileSuffix"
+        # (which is also what the collect object reads), upstream uses "file_suffix".
+        ftype = HWR.beamline.detector.get_property(
+            "file_suffix"
+        ) or HWR.beamline.detector.get_property("fileSuffix")
+        ftype = ftype.strip().lstrip(".") if ftype else "?"
 
         acq.path_template.set_from_dict(params)
         # certain attributes have to be updated explicitly,
@@ -1419,6 +1423,9 @@ class Queue(ComponentBase):
         refdc_model, _ = self._create_dc()
         refdc_model.acquisitions[0].path_template.reference_image_prefix = "ref"
         refdc_model.set_name("refdc")
+        # Mark the reference collection as characterisation, so the collect
+        # object runs the wedges (reference_images) and not a single sweep.
+        refdc_model.experiment_type = qme.EXPERIMENT_TYPE.EDNA_REF
         char_params = qmo.CharacterisationParameters().set_from_dict(params)
 
         char_model = qmo.Characterisation(refdc_model, char_params)
@@ -1502,8 +1509,12 @@ class Queue(ComponentBase):
         processing_params.cell_c = params.get("cellC", "")
         processing_params.cell_gamma = params.get("cellGamma", "")
 
-        ftype = HWR.beamline.detector.get_property("file_suffix")
-        ftype = ftype if ftype else ".?"
+        # Detector yamls are inconsistent about the key: PX2's uses "fileSuffix"
+        # (which is also what the collect object reads), upstream uses "file_suffix".
+        ftype = HWR.beamline.detector.get_property(
+            "file_suffix"
+        ) or HWR.beamline.detector.get_property("fileSuffix")
+        ftype = ftype.strip().lstrip(".") if ftype else "?"
 
         acq.path_template.set_from_dict(params)
         # certain attributes have to be updated explicitly,
@@ -2183,9 +2194,16 @@ class Queue(ComponentBase):
         # a task can be retreived from one place.
 
         if task_name == "characterisation":
-            acq_parameters.update(
-                HWR.beamline.characterisation.get_default_characterisation_parameters().as_dict()
-            )
+            # A failing characterisation object must not take down the defaults
+            # of every other task form with it.
+            try:
+                acq_parameters.update(
+                    HWR.beamline.characterisation.get_default_characterisation_parameters().as_dict()
+                )
+            except Exception:
+                logging.getLogger("MX3.HWR").exception(
+                    "Could not get default characterisation parameters"
+                )
 
         schema = self.get_task_schema(data_model) if data_model else {}
 

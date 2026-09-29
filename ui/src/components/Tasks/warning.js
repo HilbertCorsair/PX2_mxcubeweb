@@ -42,17 +42,18 @@ function warn(values, props) {
       'Entered transmission is different from current transmission';
   }
 
-  const phiPrecision =
-    props.components.find((el) => el.attribute === 'diffractometer.phi')
+  const omegaPrecision =
+    props.components?.find((el) => el.attribute === 'diffractometer.omega')
       ?.precision ?? 2;
 
+  const blOmega = props.beamline.hardwareObjects['diffractometer.omega']?.value;
+
   if (
-    Number.parseFloat(
-      props.beamline.hardwareObjects['diffractometer.phi'].value.toFixed(
-        phiPrecision,
-      ),
-    ) !==
-    Number.parseFloat(Number.parseFloat(values.osc_start).toFixed(phiPrecision))
+    blOmega !== undefined &&
+    Number.parseFloat(Number(blOmega).toFixed(omegaPrecision)) !==
+      Number.parseFloat(
+        Number.parseFloat(values.osc_start).toFixed(omegaPrecision),
+      )
   ) {
     warnings.osc_start =
       'Entered Oscillation start angle is different from current omega';

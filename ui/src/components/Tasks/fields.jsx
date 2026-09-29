@@ -72,22 +72,22 @@ export function toFixed(state, hoName, parameterName = null) {
   //  - we are dealing with a single sample
   //  - 'remember parameters between samples' option is enabled AND the field is not marked as read-only
   //
+  const ho = state.beamline.hardwareObjects[hoName];
+
   const withTaskData =
     !Array.isArray(state.taskForm.sampleIds) ||
-    (state.queue.rememberParametersBetweenSamples &&
-      !state.beamline.hardwareObjects[hoName].readonly);
+    (state.queue.rememberParametersBetweenSamples && !ho?.readonly);
 
   const pname = parameterName !== null ? parameterName : hoName;
 
   const value = withTaskData
     ? state.taskForm.taskData.parameters[pname]
-    : state.beamline.hardwareObjects[hoName].value;
+    : ho?.value;
 
   if (value === undefined) {
     throw new Error(`No default task parameter or value for ${hoName}`);
   }
 
-  const ho = state.beamline.hardwareObjects[hoName];
   let precision = null;
 
   for (const group of Object.values(state.uiproperties)) {
@@ -105,7 +105,7 @@ export function toFixed(state, hoName, parameterName = null) {
   return Number(
     value
       ? Number.parseFloat(value).toFixed(precision)
-      : ho.value.toFixed(precision),
+      : Number(ho?.value ?? 0).toFixed(precision),
   );
 }
 
