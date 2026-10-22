@@ -175,7 +175,10 @@ export function recordCentringClick(x, y) {
 
     let msg = `${general.clickCentringNumClicks}-Click Centring: <br />`;
     if (clicksLeft === 0) {
-      msg += 'Save centring or clicking on screen to restart';
+      // All clicks recorded: leave click mode so the next click on the image
+      // does not restart the centring
+      dispatch(stopClickCentring());
+      msg += 'Centring done, right-click the point to save it';
     } else if (clicksLeft === -1) {
       msg += 'Please wait, the centring movement is not completed yet';
     } else {

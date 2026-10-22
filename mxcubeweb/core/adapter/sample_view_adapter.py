@@ -71,6 +71,10 @@ class SampleViewAdapter(AdapterBase):
         if zoom_motor:
             zoom_motor.connect("stateChanged", self._zoom_changed)
 
+        # The MD2 updates its camera scale after the zoom has settled, so also
+        # forward the calibration itself, not only the zoom state change.
+        HWR.beamline.diffractometer.connect("pixelsPerMmChanged", self._zoom_changed)
+
     def _centring_add_current_point(self, *args):
         shape = self._ho.get_shape(self._centring_point_id)
 

@@ -20,11 +20,13 @@ function BeamlineAttribute(props) {
 
   const btnRef = useRef(null);
 
-  const valStr = value
-    ? format === 'expo'
-      ? value.toExponential(precision)
-      : value.toFixed(precision)
-    : '-';
+  // Only a missing reading is shown as '-'; 0 is a valid value
+  const numValue = value === null || value === '' ? Number.NaN : Number(value);
+  const valStr = Number.isNaN(numValue)
+    ? '-'
+    : format === 'expo'
+      ? numValue.toExponential(precision)
+      : numValue.toFixed(precision);
 
   if (readonly) {
     return (
