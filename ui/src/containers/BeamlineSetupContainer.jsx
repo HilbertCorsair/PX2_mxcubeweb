@@ -136,10 +136,8 @@ function BeamlineSetupContainer() {
           style={{
             padding: '0.125rem 0.625rem 0.125rem 0',
             verticalAlign: 'middle',
-            borderRight:
-              uiprop_list.indexOf(uiprop) !== uiprop_list.length - 1
-                ? '1px solid #ddd'
-                : undefined,
+            // Always separated: a machine_info cell follows the last one
+            borderRight: '1px solid #ddd',
           }}
         >
           <BeamlineAttribute
@@ -160,7 +158,8 @@ function BeamlineSetupContainer() {
   // Ring Current + Sample Temp come from the machine_info HO (real Tango
   // values), not from a BeamlineAttribute uiprop, so render them as plain
   // label:value cells in the same style as renderTableRow.
-  function renderMachineInfoCells() {
+  // Ring Current goes on the top row, Sample Temp under it on the bottom row.
+  function renderMachineInfoCells(row) {
     const mi = hardwareObjects.machine_info;
     if (!mi || !mi.value) {
       return [];
@@ -173,8 +172,10 @@ function BeamlineSetupContainer() {
       rawTemp !== null &&
       !Number.isNaN(Number(rawTemp));
 
-    const entries = [['Ring Current', info.current]];
-    if (hasTemp) {
+    const entries = [];
+    if (row === 'top') {
+      entries.push(['Ring Current', info.current]);
+    } else if (hasTemp) {
       entries.push(['Sample Temp', `${Number(rawTemp).toFixed(1)} K`]);
     }
 
@@ -239,12 +240,13 @@ function BeamlineSetupContainer() {
                   {renderTableRow(
                     uiprop_list.slice(0, (uiprop_list.length / 2).toFixed(0)),
                   )}
+                  {renderMachineInfoCells('top')}
                 </tr>
                 <tr>
                   {renderTableRow(
                     uiprop_list.slice((uiprop_list.length / 2).toFixed(0)),
                   )}
-                  {renderMachineInfoCells()}
+                  {renderMachineInfoCells('bottom')}
                   <td
                     style={{
                       border: 0,
