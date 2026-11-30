@@ -5,7 +5,36 @@ from typing import (
     Literal,
 )
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class RuntimeOptions(BaseSettings):
+    hwr_directory: str
+    static_folder: str | None = Path.cwd() / "ui" / "build"
+    log_file: str = ""
+    log_level: str = ""
+    enabled_logger_list: list[str] = [
+        "exception_logger",
+        "hwr_logger",
+        "server_logger",
+        "user_logger",
+        "queue_logger",
+        "ui_logger",
+        "csp_logger",
+        "server_access_logger",
+    ]
+    allow_remote: bool = False
+    yaml_export_directory: str | None = None
+    config_validation: Literal["lax", "strict"] = "lax"
+
+    # Pydantic-settings config
+    model_config = SettingsConfigDict(
+        env_prefix="MXCUBE_",  # env vars like MXCUBE_HWR_DIRECTORY
+        case_sensitive=False,
+        env_file=".env",  # automatically load .env file if present
+        env_file_encoding="utf-8",
+    )
 
 
 class FlaskConfigModel(BaseModel):
@@ -77,10 +106,12 @@ class UIComponentModel(BaseModel):
     suffix: str | None = None
     description: str | None = None
     # Set internally not to be set through configuration
+    variants: list[str] | None = None
     value_type: str | None = None
     object_type: str | None = None
     format: str | None = None
     invert_color_semantics: bool | None = None
+    tooltip: str | None = None
 
 
 class _UICameraConfigModel(BaseModel):
@@ -151,7 +182,7 @@ class UISampleListViewModesModel(BaseModel):
         description="List of components for sample list view modes",
     )
 
-    @validator("components")
+    @field_validator("components")
     @classmethod
     def check_at_least_one_component_shown(
         cls, components: list[_UISampleListViewModesComponentModel]
@@ -182,7 +213,13 @@ class UISessionPickerModel(BaseModel):
     tabs: UiSessionPickerTabs = UiSessionPickerTabs()
 
 
+class UIEquipmentModel(BaseModel):
+    id: Literal["equipment"] = "equipment"
+    show_for_staff_only: bool = False
+
+
 class UIPropertiesListModel(BaseModel):
+    equipment: UIEquipmentModel = UIEquipmentModel()
     sample_view: UIPropertiesModel | None = None
     beamline_setup: UIPropertiesModel
     camera_setup: UICameraConfigModel | None = None
@@ -237,11 +274,20 @@ class MXCUBEAppConfigModel(BaseModel):
     USE_GET_SAMPLES_FROM_SC: bool = Field(
         True,
         description=(
-            "True to acticvate or be able to get samples from the sample changer, false otherwise"
+            "True to activate or be able to get samples from the sample changer, false otherwise"
         ),
     )
+
+    AUTOSYNC_LIMS: bool = Field(
+        False, description="True to synchronize samples with LIMS on proposal selection"
+    )
+
     mode: ModeEnum = Field(
         ModeEnum.OSC, description="MXCuBE mode OSC, SSX-CHIP or SSX-INJECTOR"
+    )
+    mode_description: str = Field(
+        "",
+        description="Free-form text shown next to the mode in the navigation bar",
     )
     LOCAL_DOMAINS: list[str] = Field(
         [],

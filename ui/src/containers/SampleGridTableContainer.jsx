@@ -1,8 +1,5 @@
-import 'slick-carousel/slick/slick.css';
-import 'slick-carousel/slick/slick-theme.css';
-
 import cx from 'classnames';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Col, Dropdown, Nav, Row, Table } from 'react-bootstrap';
 import Collapsible from 'react-collapsible';
 import { BiMenu } from 'react-icons/bi';
@@ -17,7 +14,6 @@ import { Md360, MdFlare, MdRemove } from 'react-icons/md';
 import LazyLoad, { forceVisible } from 'react-lazyload';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
-import Slider from 'react-slick';
 import { bindActionCreators } from 'redux';
 
 import { showDialog } from '../actions/general';
@@ -27,10 +23,6 @@ import {
   unmountSample,
   washSample,
 } from '../actions/sampleChanger';
-import {
-  selectSamplesAction,
-  showGenericContextMenu,
-} from '../actions/sampleGrid';
 import { showTaskForm } from '../actions/taskForm';
 import MXContextMenu from '../components/GenericContextMenu/MXContextMenu';
 import SampleCircleView from '../components/SampleGrid/SampleCircleView';
@@ -38,16 +30,11 @@ import SampleGridTableItem from '../components/SampleGrid/SampleGridTableItem';
 import { TaskItem } from '../components/SampleGrid/TaskItem';
 import TooltipTrigger from '../components/TooltipTrigger';
 import { isCollected, QUEUE_RUNNING, QUEUE_STOPPED } from '../constants';
+import { hideMenu, showGenericMenu } from '../reducers/contextMenu';
+import { selectSamples } from '../reducers/sampleGrid';
+import { useAppSelector } from '../ts-store';
 import SampleFlexView from './SampleFlexView';
 import styles from './SampleGridTableContainer.module.css';
-
-const SETTINGS = {
-  dots: false,
-  infinite: false,
-  speed: 100,
-  slidesToShow: 6,
-  slidesToScroll: 6,
-};
 
 const CELL_MENU_ID = 'samples-grid-table-context-menu-cell';
 const PUCK_MENU_ID = 'samples-grid-table-context-menu-puck';
@@ -159,15 +146,13 @@ export default function SampleGridTableContainer(props) {
   );
   const queue = useSelector((state) => state.queue);
   const sampleChanger = useSelector((state) => state.sampleChanger);
-  const contextMenu = useSelector(
-    (state) => state.contextMenu.genericContextMenu,
-  );
+  const contextMenu = useAppSelector((state) => state.contextMenu);
   const workflows = useSelector((state) => state.workflow.workflows);
   const defaultParameters = useSelector(
     (state) => state.taskForm.defaultParameters,
   );
   const availableMethods = new Set(Object.keys(defaultParameters));
-  const selectionRubberBand = document.querySelector('#selectionRubberBand');
+  const selectionRubberBandRef = useRef(null);
 
   const {
     addSelectedSamplesToQueue,
@@ -204,12 +189,14 @@ export default function SampleGridTableContainer(props) {
   const onKeyDown = useCallback(
     (e) => {
       if (e.key === 'Escape') {
-        dispatch(selectSamplesAction(Object.keys(sampleList), false));
+        dispatch(
+          selectSamples({ keys: Object.keys(sampleList), selected: false }),
+        );
         setRubberBandVisible(false);
-        selectionRubberBand.style.display = 'none';
+        selectionRubberBandRef.current.style.display = 'none';
       }
     },
-    [dispatch, sampleList, selectionRubberBand],
+    [dispatch, sampleList],
   );
 
   useEffect(() => {
@@ -264,7 +251,7 @@ export default function SampleGridTableContainer(props) {
         );
       }
 
-      dispatch(selectSamplesAction(samplesToSelect));
+      dispatch(selectSamples({ keys: samplesToSelect }));
     },
     [selected, sampleItemIsSelected, dispatch],
   );
@@ -286,14 +273,15 @@ export default function SampleGridTableContainer(props) {
    */
   function onMouseDown(e) {
     e.preventDefault();
+    const selectionRubberBand = selectionRubberBandRef.current;
     selectionRubberBand.style.top = `${e.clientY}px`;
     selectionRubberBand.style.left = `${e.clientX}px`;
     selectionRubberBand.style.width = 0;
     selectionRubberBand.style.height = 0;
     setRubberBandVisible(true);
 
-    if (contextMenu.show) {
-      dispatch(showGenericContextMenu(false, null, 0, 0));
+    if (contextMenu.type === 'Generic') {
+      dispatch(hideMenu());
       setRubberBandVisible(false);
       selectionRubberBand.style.display = 'none';
     }
@@ -308,6 +296,7 @@ export default function SampleGridTableContainer(props) {
    */
   function onMouseMove(e) {
     if (rubberBandVisible) {
+      const selectionRubberBand = selectionRubberBandRef.current;
       selectionRubberBand.style.display = 'block';
       selectionRubberBand.style.width = `${
         e.clientX - selectionRubberBand.offsetLeft
@@ -331,11 +320,11 @@ export default function SampleGridTableContainer(props) {
         // `sampleItem.key` may include a column (:), so we can't use `querySelector`
         // //eslint-disable-next-line unicorn/prefer-query-selector
         const sampleElement = document.getElementById(sampleItem.key);
-        return checkForOverlap(selectionRubberBand, sampleElement);
+        return checkForOverlap(selectionRubberBandRef.current, sampleElement);
       })
       .map((sampleItem) => sampleItem.key);
 
-    selectionRubberBand.style.display = 'none';
+    selectionRubberBandRef.current.style.display = 'none';
     setRubberBandVisible(false);
 
     // If several samples selected call the handler, otherwise rely on
@@ -348,8 +337,8 @@ export default function SampleGridTableContainer(props) {
   function currentSample(sampleID) {
     let current = false;
 
-    if (queue.currentSampleID) {
-      current = queue.currentSampleID === sampleID;
+    if (queue.current) {
+      current = queue.current === sampleID;
     } else if (sampleChanger.loadedSample.address) {
       current = sampleChanger.loadedSample.address === sampleID;
     }
@@ -374,7 +363,7 @@ export default function SampleGridTableContainer(props) {
     } else {
       // The sample is not in the set of selected samples (or no samples are
       // selected), select only sample with sampleID and add it queue
-      dispatch(selectSamplesAction([sampleID]));
+      dispatch(selectSamples({ keys: [sampleID] }));
       inQueueDeleteElseAddSamples([sampleID], true);
     }
   }
@@ -483,7 +472,7 @@ export default function SampleGridTableContainer(props) {
     e.preventDefault();
     setRubberBandVisible(false);
     if (queue.queueStatus !== QUEUE_RUNNING) {
-      dispatch(showGenericContextMenu(true, contextMenuID, e.pageX, e.pageY));
+      dispatch(showGenericMenu({ id: contextMenuID, x: e.pageX, y: e.pageY }));
     } // else TODO Show Alert
 
     selectItemUnderCursor(e, sampleID);
@@ -491,7 +480,7 @@ export default function SampleGridTableContainer(props) {
 
   function displayPuckCellContextMenu(e, contextMenuID, cellID, puckID) {
     if (queue.queueStatus !== QUEUE_RUNNING) {
-      dispatch(showGenericContextMenu(true, contextMenuID, e.pageX, e.pageY));
+      dispatch(showGenericMenu({ id: contextMenuID, x: e.pageX, y: e.pageY }));
     } // else TODO Show Alert
 
     const [selectedList] = getSampleListFilteredByCellPuck(
@@ -543,7 +532,7 @@ export default function SampleGridTableContainer(props) {
 
   function getSamplesList() {
     return Object.keys(sampleList)
-      .filter(filterSampleByKey)
+      .filter((key) => filterSampleByKey(key))
       .map((sampleId) => <li key={sampleId}>{sampleId}</li>);
   }
 
@@ -592,13 +581,10 @@ export default function SampleGridTableContainer(props) {
                   current={isCurrent}
                   picked={picked}
                 >
-                  <Slider
-                    className={styles.samplesGridTableItemTasks}
-                    {...SETTINGS}
-                  >
+                  <div className={styles.samplesGridTableItemTasks}>
                     {sample.tasks.map((taskData, i) => (
                       <TaskItem
-                        key={`task-${taskData.sampleID}`}
+                        key={`task-${taskData.queueID}`}
                         taskItemOnClick={taskItemOnClickHandler}
                         showDialog={bindActionCreators(showDialog, dispatch)}
                         deleteButtonOnClick={taskItemDeleteButtonOnClickHandler}
@@ -606,7 +592,7 @@ export default function SampleGridTableContainer(props) {
                         taskIndex={i}
                       />
                     ))}
-                  </Slider>
+                  </div>
                 </SampleGridTableItem>
               </div>
             );
@@ -1055,7 +1041,11 @@ export default function SampleGridTableContainer(props) {
         onMouseMove={onMouseMove}
         xs="auto"
       >
-        <div className={styles.selectionRubberBand} id="selectionRubberBand" />
+        <div
+          ref={selectionRubberBandRef}
+          className={styles.selectionRubberBand}
+          id="selectionRubberBand"
+        />
         {getManualSamples()}
         {getBasketTabs()}
         {viewMode === 'Graphical View' ? (

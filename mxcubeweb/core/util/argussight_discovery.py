@@ -44,10 +44,9 @@ def discover_streams(host, port, proxy_url, cameras_meta=None):
     cameras_meta = cameras_meta or {}
 
     try:
-        import grpc
-
         import argussight.grpc.argus_service_pb2 as pb2
         import argussight.grpc.argus_service_pb2_grpc as pb2_grpc
+        import grpc
     except ImportError:
         logger.warning(
             "Argussight gRPC stubs not importable; skipping camera discovery. "
@@ -65,10 +64,9 @@ def discover_streams(host, port, proxy_url, cameras_meta=None):
         logger.warning("Argussight discovery failed (%s:%s): %s", host, port, ex)
         return []
 
-    if getattr(response, "status", "") != "success":
-        logger.warning(
-            "Argussight GetProcesses returned status=%r", getattr(response, "status", "")
-        )
+    status = getattr(response, "status", "")
+    if status != "success":
+        logger.warning("Argussight GetProcesses returned status=%r", status)
         return []
 
     available = list(response.streams)

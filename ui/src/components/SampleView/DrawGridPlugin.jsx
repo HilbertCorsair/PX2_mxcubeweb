@@ -1,104 +1,8 @@
-import 'fabric';
+import { Ellipse, FabricImage, FabricText, Point } from 'fabric';
 
-const TAU = Math.PI * 2;
-
-const { fabric } = globalThis;
-
-/**
- * Based on cell width and height in pixels,
- * decide if we should do drawing in 'small cell size' mode.
- *
- *  returns true if 'small cell size' mode should be used, false otherwise
- */
-function inSmallCellSizeMode(cellWidth, cellHeight) {
-  const MIN_CELL_PIXELS_SIZE = 6;
-  return cellWidth < MIN_CELL_PIXELS_SIZE || cellHeight < MIN_CELL_PIXELS_SIZE;
-}
-
-/**
- * Fabric Shape for drawing grid (defined by GridData)
- */
-const GridGroup = fabric.util.createClass(fabric.Group, {
-  type: 'GridGroup',
-
-  initialize(objects, options = {}) {
-    this.callSuper('initialize', objects, options);
-    this.id = options.id;
-  },
-});
-
-/**
- * Custom Fabric shape, for displaying mesh scan results.
- *
- * This is an optimization for drawing mesh grids with large number of
- * cells. Using one single custom fabric object for drawing results for
- * all cells is faster, then having a per cell fabric object.
- *
- * Another optimization is to switch to drawing rectangles instead of ellipses,
- * when cells are small. When cell's are a handful of pixels large, there is no
- * noticeable visual difference between a rectangle and an ellipse. However, it
- * appears that drawing rectangles is much faster.
- *
- */
-const MeshGridResult = fabric.util.createClass(fabric.Object, {
-  type: 'GridGroup',
-
-  initialize(objects, options = {}) {
-    this.callSuper('initialize', objects, options);
-  },
-
-  _render(ctx) {
-    if (inSmallCellSizeMode(this.cellTW, this.cellTH)) {
-      //
-      // the cells are small, draw them as rectangles
-      //
-
-      const xOffset = this.cellHSpace / 2;
-      const yOffset = this.cellVSpace / 2;
-      const width = this.cellTW - this.cellHSpace;
-      const height = this.cellTH - this.cellVSpace;
-
-      for (let y = 0; y < this.cellRows; y += 1) {
-        for (let x = 0; x < this.cellColumns; x += 1) {
-          ctx.beginPath();
-          ctx.fillStyle = this.fillingMatrix[x][y]; // eslint-disable-line no-param-reassign
-          ctx.fillRect(
-            xOffset + x * this.cellTW,
-            yOffset + y * this.cellTH,
-            width,
-            height,
-          );
-        }
-      }
-    } else {
-      //
-      // normal cells, draw them as ellipses
-      //
-
-      const xOffset = this.cellTW / 2;
-      const yOffset = this.cellTH / 2;
-      const width = (this.cellTW - this.cellHSpace) / 2;
-      const height = (this.cellTH - this.cellVSpace) / 2;
-
-      for (let y = 0; y < this.cellRows; y += 1) {
-        for (let x = 0; x < this.cellColumns; x += 1) {
-          ctx.beginPath();
-          ctx.fillStyle = this.fillingMatrix[x][y]; // eslint-disable-line no-param-reassign
-          ctx.ellipse(
-            xOffset + x * this.cellTW,
-            yOffset + y * this.cellTH,
-            width,
-            height,
-            0,
-            0,
-            TAU,
-          );
-          ctx.fill();
-        }
-      }
-    }
-  },
-});
+import { Grid } from './FabricObjects/grid';
+import { GridGroup } from './FabricObjects/gridGroup';
+import { GridResult } from './FabricObjects/gridResult';
 /**
  * @typedef {Object} GridData
  * @property {[number, number]} screenCoord
@@ -150,6 +54,7 @@ function _GridData() {
 export default class DrawGridPlugin {
   constructor() {
     this.startDrawing = this.startDrawing.bind(this);
+    this.resize = this.resize.bind(this);
     this.update = this.update.bind(this);
     this.endDrawing = this.endDrawing.bind(this);
     this.repaint = this.repaint.bind(this);
@@ -303,7 +208,7 @@ export default class DrawGridPlugin {
    * Sart drawing grid
    *
    * @param {Object} options
-   * @param {FabricCanvas} canvas
+   * @param {Canvas} canvas
    * @param {boolean} snapToGrid - True if grid is defined by whole cells,
    *                               false if fractions of a cell is allowed
    */
@@ -317,10 +222,50 @@ export default class DrawGridPlugin {
     }
   }
 
+  resize(canvas, gridData, rows, cols) {
+    // Keep accumulating onto plugins own in-progress copy while the same grid
+    // is being resized, otherwise re-read gridData from Redux. That would
+    // discard whichever row/col edit hasn't been saved yet.
+    if (this.gridData.id !== gridData.id) {
+      this.gridData = {
+        ...gridData,
+        screenCoord: [...gridData.screenCoord],
+        pixelsPerMMX: gridData.pixelsPerMm[0],
+        pixelsPerMMY: gridData.pixelsPerMm[1],
+      };
+    }
+
+    const numRows = Number.parseInt(rows);
+    if (!Number.isNaN(numRows)) {
+      const prevHeight = this.gridData.height;
+      this.gridData.height =
+        (numRows *
+          this.gridData.pixelsPerMMY *
+          (this.gridData.cellHeight + this.gridData.cellVSpace)) /
+        1000;
+      this.gridData.numRows = numRows;
+      this.gridData.screenCoord[1] += (prevHeight - this.gridData.height) / 2;
+    }
+
+    const numCols = Number.parseInt(cols);
+    if (!Number.isNaN(numCols)) {
+      const prevWidth = this.gridData.width;
+      this.gridData.width =
+        (numCols *
+          this.gridData.pixelsPerMMX *
+          (this.gridData.cellWidth + this.gridData.cellHSpace)) /
+        1000;
+      this.gridData.numCols = numCols;
+      this.gridData.screenCoord[0] += (prevWidth - this.gridData.width) / 2;
+    }
+
+    this.repaint(canvas);
+  }
+
   /**
    * Updates current grid while drawing
    *
-   * @param {FabricCanvas} canvas
+   * @param {Canvas} canvas
    * @param {float} x - bottom x coordinate of grid, (mouse x position)
    * @param {float} y - bottom y coordinate of grid, (mouse y position)
    */
@@ -363,7 +308,7 @@ export default class DrawGridPlugin {
   /**
    * Repaint current grid
    *
-   * @param {FabricCanvas} canvas
+   * @param {Canvas} canvas
    */
   repaint(canvas) {
     const shape = this.shapeFromGridData(this.gridData);
@@ -390,21 +335,26 @@ export default class DrawGridPlugin {
     return dataFill;
   }
 
-  initializeCellFilling(_gd, col, row) {
-    const level = this.overlayLevel || 0.2;
-    const fill = `rgba(0, 0, 200, ${level})`;
+  initializeCellFilling(_gd, col, row, temp = false) {
+    const level = this.overlayLevel;
+    const fill = temp
+      ? `rgba(0, 126, 180, ${level})`
+      : `rgba(0, 0, 200, ${level})`;
     return Array.from({ length: col }).map(() =>
       Array.from({ length: row }).fill(fill),
     );
   }
 
-  cellFillingFromData(gd, col, row) {
-    /**
-     * Creates the heatmap data for later fill grid cells
-     * @param {GridData} gd
-     * @param 2d array data
-     */
-    const fillingMatrix = this.initializeCellFilling(gd, col, row);
+  /**
+   * Creates the heatmap data for later fill grid cells
+   * @param {GridData} gd grid data
+   * @param {number} col - number of columns
+   * @param {number} row - number of rows
+   * @param {boolean} temp - if true, use temp color
+   * @returns {string[][]} fillingMatrix - matrix of colors for each cell
+   */
+  cellFillingFromData(gd, col, row, temp) {
+    const fillingMatrix = this.initializeCellFilling(gd, col, row, temp);
 
     // Assume flat result object to remain compatible with old format only
     // supporting one type of results
@@ -426,7 +376,7 @@ export default class DrawGridPlugin {
     ) {
       for (let nh = 0; nh < row; nh++) {
         for (let nw = 0; nw < col; nw++) {
-          const index = nw + nh * col + 1;
+          const index = this.countCells(gd.cellCountFun, nw, nh, row, col);
           if (result[index] !== undefined) {
             fillingMatrix[nw][nh] = this.heatMapColorForValue(
               gd,
@@ -440,59 +390,13 @@ export default class DrawGridPlugin {
   }
 
   /**
-   * Adds dashed inner lines to a mesh grid.
-   *
-   * Does nothing if mesh is not selected,
-   * or if we are drawing in small cell size' mode.
-   */
-  addInnerLines(shapes, gridData, left, top, height, width, cellTH, cellTW) {
-    if (!gridData.selected) {
-      /* we only draw inner lines for selected meshes */
-      return;
-    }
-
-    if (inSmallCellSizeMode(cellTW, cellTH)) {
-      /* we don't draw inner lines for small cells, to reduce visual clutter */
-      return;
-    }
-
-    const lineColor = 'rgba(136, 255, 91, 0.5)';
-    const strokeArray = [5, 5];
-
-    for (let nw = 1; nw < gridData.numCols; nw++) {
-      shapes.push(
-        new fabric.Line(
-          [left + cellTW * nw, top, left + cellTW * nw, top + height],
-          {
-            stroke: lineColor,
-            strokeDashArray: strokeArray,
-            hasControls: false,
-            selectable: false,
-          },
-        ),
-      );
-    }
-
-    for (let nh = 1; nh < gridData.numRows; nh++) {
-      shapes.push(
-        new fabric.Line(
-          [left, top + cellTH * nh, left + width, top + cellTH * nh],
-          {
-            stroke: lineColor,
-            strokeDashArray: strokeArray,
-            hasControls: false,
-            selectable: false,
-          },
-        ),
-      );
-    }
-  }
-
-  /**
    * Creates a Fabric GridGroup shape from a GridData object
    *
    * @param {GridData} gd
-   * @return {Object} {shapeGroup, gridData}
+   * @return ({
+   *  shapeGroup: GridGroup,
+   *  gridData: GridData
+   * })
    */
   shapeFromGridData(gd) {
     const gridData = { ...gd };
@@ -521,103 +425,86 @@ export default class DrawGridPlugin {
       ? 'rgba(136, 255, 91, 1)'
       : 'rgba(228, 255, 9, 0.5)';
     color = gridData.result?.length > 0 ? 'rgba(228, 255, 9, 1)' : color;
-    const outlineStrokeArray = gridData.selected ? [] : [5, 5];
-
+    const grid = new Grid({
+      cellRows: gridData.numRows,
+      cellCols: gridData.numCols,
+      cellWidth,
+      cellHeight,
+      cellHSpace,
+      cellVSpace,
+      cellTW,
+      cellTH,
+      color,
+      selected: gridData.selected,
+      height,
+      width,
+    });
+    shapes.push(grid);
     if (cellTW > 0 && cellTH > 0) {
-      this.addInnerLines(
-        shapes,
-        gridData,
-        left,
-        top,
-        height,
-        width,
-        cellTH,
-        cellTW,
-      );
-      if (!this.drawing) {
-        if (this.gridResultFormat === 'RGB') {
-          const fillingMatrix = this.cellFillingFromData(
+      if (this.gridResultFormat === 'RGB') {
+        const fillingMatrix = this.cellFillingFromData(
+          gridData,
+          gridData.numCols,
+          gridData.numRows,
+          gridData.id === null,
+        );
+        shapes.push(
+          new GridResult({
+            cellColumns: gridData.numCols,
+            cellRows: gridData.numRows,
             gridData,
-            gridData.numCols,
-            gridData.numRows,
-          );
-          shapes.push(
-            new MeshGridResult({
-              left,
-              top,
-              cellColumns: gridData.numCols,
-              cellRows: gridData.numRows,
-              gridData,
-              cellTW,
-              cellTH,
-              cellHSpace,
-              cellVSpace,
-              fillingMatrix,
-            }),
-          );
-
-          for (let nw = 0; nw < gridData.numCols; nw++) {
+            cellTW,
+            cellTH,
+            cellHSpace,
+            cellVSpace,
+            fillingMatrix,
+          }),
+        );
+        for (let nw = 0; nw < gridData.numCols; nw++) {
+          for (let nh = 0; nh < gridData.numRows; nh++) {
+            const cellCount = this.countCells(
+              gridData.cellCountFun,
+              nw,
+              nh,
+              gridData.numRows,
+              gridData.numCols,
+            );
             // eslint-disable-next-line max-depth
-            for (let nh = 0; nh < gridData.numRows; nh++) {
-              const cellCount = this.countCells(
-                gridData.cellCountFun,
-                nw,
-                nh,
-                gridData.numRows,
-                gridData.numCols,
+            if (this.include_cell_labels) {
+              shapes.push(
+                new FabricText(cellCount, {
+                  left: left + cellHSpace / 2 + cellTW * nw + cellWidth / 2,
+                  top: top + cellVSpace / 2 + cellTH * nh + cellHeight / 2,
+                  originX: 'center',
+                  originY: 'center',
+                  fill: 'rgba(0, 0, 200, 1)',
+                  fontFamily: 'Helvetica',
+                  fontSize: 18,
+                }),
               );
-
-              // eslint-disable-next-line max-depth
-              if (this.include_cell_labels) {
-                shapes.push(
-                  new fabric.Text(cellCount, {
-                    left: left + cellHSpace / 2 + cellTW * nw + cellWidth / 2,
-                    top: top + cellVSpace / 2 + cellTH * nh + cellHeight / 2,
-                    originX: 'center',
-                    originY: 'center',
-                    fill: 'rgba(0, 0, 200, 1)',
-                    fontFamily: 'Helvetica',
-                    fontSize: 18,
-                  }),
-                );
-              }
             }
           }
-        } else if (gridData.result && gridData.result.length > 0) {
-          const imageElement = document.createElement('img');
-          imageElement.src = `data:image/png;base64,${gridData.result}`;
-          const image = new fabric.Image(imageElement);
-          image.scaleToHeight(height);
-          image.scaleX = width / imageElement.naturalWidth;
-          image.set({ top, left });
-          shapes.push(image);
         }
+      } else if (gridData.result && gridData.result.length > 0) {
+        const imageElement = document.createElement('img');
+        imageElement.src = `data:image/png;base64,${gridData.result}`;
+        const image = new FabricImage(imageElement);
+        image.scaleToHeight(height);
+        image.scaleX = width / imageElement.naturalWidth;
+        shapes.push(image);
       }
     }
 
-    shapes.push(
-      new fabric.Rect({
-        left,
-        top,
-        width,
-        height,
-        fill: 'rgba(0,0,0,0)',
-        strokeDashArray: outlineStrokeArray,
-        stroke: color,
-        hasControls: false,
-        selectable: true,
-        hoverCursor: 'pointer',
-      }),
-    );
-
     if (gridData.name) {
       shapes.push(
-        new fabric.Text(gridData.name, {
-          left: left + width,
-          top: top - 20,
+        new FabricText(gridData.name, {
+          left: width / 2,
+          top: height / 2,
           fill: color,
           fontFamily: 'Helvetica',
           fontSize: 18,
+          originX: 'left',
+          originY: 'top',
         }),
       );
     }
@@ -634,8 +521,11 @@ export default class DrawGridPlugin {
       visible: true,
       hoverCursor: 'pointer',
       id: gd.id,
+      top,
+      left,
+      originX: 'left',
+      originY: 'top',
     });
-
     return { shapeGroup, gridData };
   }
 
@@ -647,10 +537,10 @@ export default class DrawGridPlugin {
   }
 
   onCellMouseOver(options, canvas) {
-    if (options.target && options.target.get('type') === 'GridGroup') {
+    if (options.target && options.target instanceof GridGroup) {
       options.target.forEachObject((obj) => {
-        if (obj.get('type') === 'ellipse') {
-          const mpoint = new fabric.Point(options.e.offsetX, options.e.offsetY);
+        if (obj instanceof Ellipse) {
+          const mpoint = new Point(options.e.offsetX, options.e.offsetY);
 
           if (obj.containsPoint(mpoint, null, true) && obj.cell) {
             this.clearMouseOverGridLabel(canvas);
@@ -658,7 +548,7 @@ export default class DrawGridPlugin {
             const objCenterX = obj.aCoords.tl.x + obj.width / 2;
 
             this.mouseOverGridLabel.push(
-              new fabric.Ellipse({
+              new Ellipse({
                 left: objCenterX,
                 top: options.e.offsetY - 25,
                 width: 40,
@@ -679,7 +569,7 @@ export default class DrawGridPlugin {
                 rx: 20,
                 ry: 20,
               }),
-              new fabric.Text(obj.cell, {
+              new FabricText(obj.cell, {
                 left: objCenterX,
                 top: options.e.offsetY - 25,
                 originX: 'center',
@@ -719,17 +609,13 @@ export default class DrawGridPlugin {
   }
 
   getClickedCellIndex(gd, shapeGroup, e) {
-    // To be investigated closer, actual position of mesh appears
-    // shifted by OFFSET pixels.
-    const OFFSET = 20;
-
     const cellSizeX = this.getCellWidth(gd);
     const cellSizeY = this.getCellHeight(gd);
     const cellIdxX = Math.floor(
       (e.offsetX - shapeGroup.oCoords.tl.x) / cellSizeX,
     );
     const cellIdxY = Math.floor(
-      (e.offsetY - shapeGroup.oCoords.tl.y - OFFSET) / cellSizeY,
+      (e.offsetY - shapeGroup.oCoords.tl.y) / cellSizeY,
     );
 
     return [cellIdxX, cellIdxY];
@@ -768,11 +654,15 @@ export default class DrawGridPlugin {
    */
   saveGrid(_gd) {
     const gd = structuredClone(_gd);
-
-    gd.screenCoord[0] /= this.scale;
-    gd.screenCoord[1] /= this.scale;
-    gd.width /= this.scale;
-    gd.height /= this.scale;
+    // screenCoord/width/height are only in raw screen-pixel units while a grid
+    // is being freshly drawn (id === null). A grid resized after being saved
+    // (id !== null) is already normalized (see resize()/shapeFromGridData).
+    if (gd.id === null) {
+      gd.screenCoord[0] /= this.scale;
+      gd.screenCoord[1] /= this.scale;
+      gd.width /= this.scale;
+      gd.height /= this.scale;
+    }
     return gd;
   }
 

@@ -1,39 +1,32 @@
-/* eslint-disable react/destructuring-assignment */
 /* eslint-disable jsx-a11y/control-has-associated-label */
 /* eslint-disable jsx-a11y/anchor-is-valid */
-/* eslint-disable react/no-unused-prop-types */
-
-import PropTypes from 'prop-types';
-import { Component } from 'react';
 import { OverlayTrigger, Popover } from 'react-bootstrap';
+import { useDispatch, useSelector } from 'react-redux';
 
+import { showTaskForm } from '../../actions/taskForm';
 import styles from './Item.module.css';
 import TaskItemContainer from './TaskItemContainer';
 
-export default class EnergyScanTaskItem extends Component {
-  static propTypes = {
-    id: PropTypes.string.isRequired,
-    index: PropTypes.number.isRequired,
-  };
+function EnergyScanTaskItem(props) {
+  const { index, data, sampleId } = props;
+  const { type, parameters } = data;
 
-  constructor(props) {
-    super(props);
-    this.showForm = this.showForm.bind(this);
-    this.pointIDString = this.pointIDString.bind(this);
+  const value = parameters.fileName;
+  const path = parameters.path || '';
+
+  const dispatch = useDispatch();
+  const shapes = useSelector((state) => state.shapes);
+
+  function handleParamsTableClick() {
+    dispatch(showTaskForm(type, sampleId, data, parameters.shape));
   }
 
-  showForm() {
-    const { data, sampleId } = this.props;
-    const { type, parameters } = data;
-    this.props.showForm(type, sampleId, data, parameters.shape);
-  }
-
-  pointIDString(parameters) {
+  function pointIDString() {
     let res = '';
 
     if (parameters.shape !== -1) {
       try {
-        res = `${this.props.shapes.shapes[parameters.shape].name}: `;
+        res = `${shapes.shapes[parameters.shape].name}: `;
       } catch {
         res = '';
       }
@@ -42,61 +35,49 @@ export default class EnergyScanTaskItem extends Component {
     return res;
   }
 
-  path(parameters) {
-    const value = parameters.fileName;
-    const path = parameters.path || '';
-
-    return (
-      <OverlayTrigger
-        trigger="click"
-        placement="top"
-        rootClose
-        overlay={
-          <Popover
-            id="wedge-popover"
-            style={{ maxWidth: '2000px', width: 'auto' }}
-          >
-            <input
-              type="text"
-              onFocus={(e) => {
-                e.target.select();
-              }}
-              value={path}
-              size={path.length + 10}
-            />
-          </Popover>
-        }
-      >
-        <a onClick={(e) => e.stopPropagation()}>{value}</a>
-      </OverlayTrigger>
-    );
-  }
-
-  render() {
-    const { data } = this.props;
-
-    const { parameters } = data;
-
-    return (
-      <TaskItemContainer
-        index={this.props.index}
-        data={data}
-        pointIDString={this.pointIDString(parameters)}
-      >
-        <div className={styles.taskBody}>
-          <div>
-            <div style={{ border: '1px solid #DDD' }}>
-              <div style={{ padding: '0.5em' }} onClick={this.showForm}>
-                <b>Path:</b> {this.path(parameters)}
-                <br />
-                <b>Element:</b> {parameters.element}
-                <br />
-                <b>Edge:</b> {parameters.edge}
-              </div>
+  return (
+    <TaskItemContainer
+      index={index}
+      data={data}
+      pointIDString={pointIDString()}
+    >
+      <div className={styles.taskBody}>
+        <div>
+          <div style={{ border: '1px solid #DDD' }}>
+            <div style={{ padding: '0.5em' }} onClick={handleParamsTableClick}>
+              <b>Path:</b>{' '}
+              <OverlayTrigger
+                trigger="click"
+                placement="top"
+                rootClose
+                overlay={
+                  <Popover
+                    id="wedge-popover"
+                    style={{ maxWidth: '2000px', width: 'auto' }}
+                  >
+                    <input
+                      type="text"
+                      size={path.length + 10}
+                      value={path}
+                      onFocus={(evt) => {
+                        evt.target.select();
+                      }}
+                    />
+                  </Popover>
+                }
+              >
+                <a onClick={(evt) => evt.stopPropagation()}>{value}</a>
+              </OverlayTrigger>
+              <br />
+              <b>Element:</b> {parameters.element}
+              <br />
+              <b>Edge:</b> {parameters.edge}
             </div>
           </div>
         </div>
-      </TaskItemContainer>
-    );
-  }
+      </div>
+    </TaskItemContainer>
+  );
 }
+
+export default EnergyScanTaskItem;

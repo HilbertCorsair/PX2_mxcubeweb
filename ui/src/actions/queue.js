@@ -18,9 +18,23 @@ import {
 } from '../api/queue';
 import { sendSetCentringMethod } from '../api/sampleview';
 import { TASK_UNCOLLECTED } from '../constants';
+import {
+  setAutoAddDiffPlan as setAutoAddDiffPlanAction,
+  setAutoMount as setAutoMountAction,
+  setAvailableCentringOptions as setAvailableCentringOptionsAction,
+  setCentringMethod as setCentringMethodAction,
+  setGroupFolder as setGroupFolderAction,
+  setNumSnapshots as setNumSnapshotsAction,
+  setQueueSetting as setQueueSettingAction,
+} from '../reducers/queue';
+import {
+  clearSampleGrid,
+  selectSamples,
+  setSampleChecked,
+  updateTask as updateTaskAction,
+} from '../reducers/sampleGrid';
 import { showErrorPanel } from './general';
 import { mountSample } from './sampleChanger';
-import { clearSampleGrid, selectSamplesAction } from './sampleGrid';
 import { abortCentring, updateShapes } from './sampleview';
 
 function queueLoading(loading) {
@@ -44,7 +58,7 @@ export function setQueue(queue) {
     const { address: loadedSampleId } = state.sampleChanger.loadedSample;
     if (
       queue.sampleOrder.includes(loadedSampleId) &&
-      state.queue.currentSampleID !== loadedSampleId
+      state.queue.current !== loadedSampleId
     ) {
       // If queue contains sample loaded by sample changer, set it as the current sample (unless it already is)
       dispatch(setCurrentSample(loadedSampleId));
@@ -52,32 +66,8 @@ export function setQueue(queue) {
   };
 }
 
-function setCentringMethodAction(centringMethod) {
-  return { type: 'SET_CENTRING_METHOD', centringMethod };
-}
-
-function setQueueSettingAction(settingName, value) {
-  return { type: 'SET_QUEUE_SETTING', settingName, value };
-}
-
-function setNumSnapshotsAction(n) {
-  return { type: 'SET_NUM_SNAPSHOTS', n };
-}
-
-function setGroupFolderAction(path) {
-  return { type: 'SET_GROUP_FOLDER', path };
-}
-
 function removeSamplesFromQueueAction(sampleIDList) {
   return { type: 'REMOVE_SAMPLES_FROM_QUEUE', sampleIDList };
-}
-
-export function setSampleAttribute(sampleIDList, attr, value) {
-  return { type: 'SET_SAMPLE_ATTRIBUTE', sampleIDList, attr, value };
-}
-
-export function clearCurrentSample() {
-  return { type: 'CLEAR_CURRENT_SAMPLE' };
 }
 
 export function addSamplesToQueue(sampleDataList) {
@@ -103,7 +93,7 @@ export function addSampleAndMount(sampleData) {
     try {
       const json = await sendAddQueueItem([sampleData]);
       dispatch(setQueue(json));
-      dispatch(selectSamplesAction([sampleData.sampleID]));
+      dispatch(selectSamples({ keys: [sampleData.sampleID] }));
     } catch {
       dispatch(showErrorPanel(true, 'Server refused to add sample'));
     }
@@ -124,10 +114,6 @@ export function clearQueue(clearQueueOnly = false) {
       dispatch(clearSampleGrid());
     }
   };
-}
-
-export function setStatus(queueState) {
-  return { type: 'SET_QUEUE_STATUS', queueState };
 }
 
 export function startQueue(autoMountNext = true, sid = -1) {
@@ -179,7 +165,7 @@ export function setEnabledSample(sampleIDList, value) {
 
     try {
       await sendSetEnabledQueueItem(qidList, value);
-      dispatch(setSampleAttribute(sampleIDList, 'checked', value));
+      dispatch(setSampleChecked({ sampleIDList, value }));
 
       sampleIDList.forEach((sid) => {
         // If sample is loaded by SC, set as current
@@ -259,10 +245,6 @@ export function addTaskAction(tasks) {
   return { type: 'ADD_TASKS', tasks };
 }
 
-function updateTaskAction(sampleID, taskIndex, taskData) {
-  return { type: 'UPDATE_TASK', sampleID, taskIndex, taskData };
-}
-
 export function updateTask(sampleID, taskIndex, params, runNow) {
   return async (dispatch, getState) => {
     const { sampleGrid } = getState();
@@ -280,7 +262,7 @@ export function updateTask(sampleID, taskIndex, params, runNow) {
         taskData.queueID,
         taskData,
       );
-      dispatch(updateTaskAction(sampleID, taskIndex, json));
+      dispatch(updateTaskAction({ sampleID, taskIndex, taskData: json }));
 
       if (runNow) {
         dispatch(runSample(sampleID, taskIndex));
@@ -293,10 +275,6 @@ export function updateTask(sampleID, taskIndex, params, runNow) {
 
     dispatch(queueLoading(false));
   };
-}
-
-export function addDiffractionPlanAction(tasks) {
-  return { type: 'ADD_DIFF_PLAN', tasks };
 }
 
 export function addTask(sampleIDs, parameters, runNow) {
@@ -352,8 +330,10 @@ export function addTask(sampleIDs, parameters, runNow) {
           }
         }
 
-        const sample = { ...state.sampleGrid.sampleList[sampleID] };
-        sample.tasks = [task];
+        const sample = {
+          ...state.sampleGrid.sampleList[sampleID],
+          tasks: [task],
+        };
         samples.push(sample);
       });
     });
@@ -416,10 +396,6 @@ export function deleteSamplesFromQueue(sampleIDList) {
   };
 }
 
-function setAutoMountAction(automount) {
-  return { type: 'SET_AUTO_MOUNT_SAMPLE', automount };
-}
-
 export function setAutoMountSample(automount) {
   return async (dispatch) => {
     try {
@@ -434,10 +410,6 @@ export function setAutoMountSample(automount) {
       dispatch(showErrorPanel(true, 'Could not set/unset automount'));
     }
   };
-}
-
-function setAutoAddDiffPlanAction(autoadd) {
-  return { type: 'SET_AUTO_ADD_DIFFPLAN', autoadd };
 }
 
 export function setAutoAddDiffPlan(autoadddiffplan) {
@@ -476,7 +448,7 @@ export function setGroupFolder(path) {
 export function setQueueSettings(name, value) {
   return async (dispatch) => {
     await sendSetQueueSettings(name, value);
-    dispatch(setQueueSettingAction(name, value));
+    dispatch(setQueueSettingAction({ settingName: name, value }));
   };
 }
 
@@ -485,6 +457,9 @@ export function getQueue() {
     try {
       const json = await fetchQueueState();
       dispatch(setQueue(json.sampleList));
+      dispatch(
+        setAvailableCentringOptionsAction(json.availableCentringOptions),
+      );
     } catch (error) {
       console.log(error); // eslint-disable-line no-console
     }

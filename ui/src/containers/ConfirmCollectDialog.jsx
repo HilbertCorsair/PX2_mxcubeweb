@@ -1,29 +1,21 @@
 import { Button, Form, Modal } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 
-import {
-  setAutoMountSample,
-  setCentringMethod,
-  startQueue,
-} from '../actions/queue';
-import { showConfirmCollectDialog } from '../actions/queueGUI';
+import { setAutoMountSample, startQueue } from '../actions/queue';
 import TaskTable from '../components/ConfirmCollectDialog/TaskTable.jsx';
-import {
-  AUTO_LOOP_CENTRING,
-  CLICK_CENTRING,
-  TASK_UNCOLLECTED,
-} from '../constants';
+import { TASK_UNCOLLECTED } from '../constants';
+import { showConfirmCollectDialog } from '../reducers/queueGUI';
+import CentringMethodDropDown from './CentringMethodDropDown.jsx';
 import NumSnapshotsDropDown from './NumSnapshotsDropDown.jsx';
 
 export default function ConfirmCollectDialog() {
   const dispatch = useDispatch();
 
-  const currentSampleID = useSelector((state) => state.queue.currentSampleID);
+  const currentSampleID = useSelector((state) => state.queue.current);
   const queue = useSelector((state) => state.queue.queue);
   const autoMountNext = useSelector((state) => state.queue.autoMountNext);
   const sampleList = useSelector((state) => state.sampleGrid.sampleList);
   const show = useSelector((state) => state.queueGUI.showConfirmCollectDialog);
-  const centringMethod = useSelector((state) => state.queue.centringMethod);
   const rootPath = useSelector((state) => state.login.rootPath);
 
   function onOkClick() {
@@ -34,12 +26,6 @@ export default function ConfirmCollectDialog() {
 
   function onCancelClick() {
     dispatch(showConfirmCollectDialog(false));
-  }
-
-  function autoLoopCentringOnClick(e) {
-    dispatch(
-      setCentringMethod(e.target.checked ? AUTO_LOOP_CENTRING : CLICK_CENTRING),
-    );
   }
 
   function autoMountNextOnClick(e) {
@@ -101,14 +87,9 @@ export default function ConfirmCollectDialog() {
         </p>
         <div>
           <span>
-            <Form.Check
-              className="mb-2"
-              type="checkbox"
-              defaultChecked={centringMethod === AUTO_LOOP_CENTRING}
-              onClick={autoLoopCentringOnClick}
-              id="auto-lopp-centring"
-              label="Auto loop centring"
-            />
+            <div className="mb-2">
+              <CentringMethodDropDown align="start" />
+            </div>
             {queue.length > 1 && (
               <Form.Check
                 className="mb-2"

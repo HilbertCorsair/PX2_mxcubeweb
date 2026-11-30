@@ -4,16 +4,24 @@ import { BsList } from 'react-icons/bs';
 import { useDispatch, useSelector } from 'react-redux';
 import { NavLink, useLocation } from 'react-router-dom';
 
-import { showProposalsForm, signOut } from '../../actions/login';
+import { signOut } from '../../actions/login';
+import { showProposalsForm } from '../../reducers/login';
 import styles from './MXNavbar.module.css';
 
 function MXNavbar() {
   const isUserLogin = useSelector((state) => state.login.loginType === 'User');
   const selectedProposal = useSelector((state) => state.login.selectedProposal);
-  const { nickname, fullname } = useSelector((state) => state.login.user);
+  const { nickname, fullname, isstaff } = useSelector(
+    (state) => state.login.user,
+  );
   const inControl = useSelector((state) => state.login.user.inControl);
+  const showForStaffOnly = useSelector(
+    (state) => state.uiproperties?.equipment?.show_for_staff_only ?? false,
+  );
+  const canAccessEquipment = !showForStaffOnly || isstaff;
 
   const mode = useSelector((state) => state.general.mode);
+  const modeDescription = useSelector((state) => state.general.modeDescription);
   const numObservers = useSelector(
     (state) => state.remoteAccess.observers.length,
   );
@@ -42,6 +50,9 @@ function MXNavbar() {
       <Container fluid>
         <Navbar.Brand as="h1" className={styles.brand}>
           MXCuBE-Web <span className={styles.brandSub}>({mode})</span>
+          {modeDescription ? (
+            <span className={styles.brandSub}> {modeDescription}</span>
+          ) : null}
         </Navbar.Brand>
         <Navbar.Toggle
           bsPrefix={styles.toggleBtn}
@@ -61,9 +72,11 @@ function MXNavbar() {
             >
               Data collection
             </Nav.Link>
-            <Nav.Link as={NavLink} className={styles.navLink} to="/equipment">
-              Equipment
-            </Nav.Link>
+            {canAccessEquipment && (
+              <Nav.Link as={NavLink} className={styles.navLink} to="/equipment">
+                Equipment
+              </Nav.Link>
+            )}
           </Nav>
           <Nav className={styles.subNav}>
             <Nav.Link as={NavLink} className={styles.navLink} to="/help">

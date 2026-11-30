@@ -6,6 +6,7 @@ from functools import reduce
 from typing import ClassVar
 
 from flask import Blueprint, Response, jsonify, request
+from flask_login import current_user
 from pydantic import (
     BaseModel,
     ValidationError,
@@ -35,8 +36,24 @@ def validate_input_str(input_string: str) -> bool:
     Returns:
         bool: True if the string is valid, False otherwise.
     """
-    pattern = r"^[a-zA-Z0-9._]*$"
+    pattern = r"^[a-zA-Z0-9._, ]*$"
     return bool(re.match(pattern, input_string))
+
+
+def _coerce_str_to_type(value: str, param_type: type) -> int | float | bool:
+    """Coerce a string value to the numeric/bool type.
+
+    Raises:
+        ValueError: If `value` cannot be interpreted as `param_type`.
+    """
+    if param_type is bool:
+        if value.lower() in ("true", "1"):
+            return True
+        if value.lower() in ("false", "0"):
+            return False
+        msg = f"Cannot interpret '{value}' as bool"
+        raise ValueError(msg)
+    return param_type(value)
 
 
 def assert_valid_type_arguments(func):
@@ -60,6 +77,7 @@ def assert_valid_type_arguments(func):
 
 
 log = logging.getLogger("MX3.HWR")
+server_access_log = logging.getLogger("server_access")
 
 
 class ResourceHandlerFactory:
@@ -198,7 +216,7 @@ class ResourceHandler:
             msg = (
                 f"Registerd {route} to blueprint '{self._bp.name}' ({self._url_prefix})"
             )
-            log.debug(msg)
+            server_access_log.debug(msg)
 
     def _apply_decorators(
         self, view_func: Callable, decorators: list[Callable]
@@ -225,6 +243,18 @@ class ResourceHandler:
             Callable: The view function.
         """
 
+    def _get_handler_function(self, handler_obj: object, attr_name: str):
+        """Get a method on the adapter or its underlying HO."""
+        if hasattr(handler_obj, attr_name):
+            return getattr(handler_obj, attr_name)
+
+        ho = getattr(handler_obj, "_ho", None)
+
+        if ho is not None and hasattr(ho, attr_name):
+            return getattr(ho, attr_name)
+
+        return None
+
     def _validate_params_and_call_handler_func(
         self,
         export: dict[str, str],
@@ -240,7 +270,21 @@ class ResourceHandler:
             The result of the handler function call or an error response.
         """
         # Get the method and its annotations
-        handler_func = getattr(handler_obj, export["attr"])
+        handler_func = self._get_handler_function(handler_obj, export["attr"])
+        # handler_func = getattr(handler_obj, export["attr"])
+        if handler_func is None:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            f"Method '{export['attr']}' not found on object"
+                            f" '{handler_obj.__class__.__name__}'"
+                        )
+                    }
+                ),
+                404,
+            )
+
         annotations = handler_func.__annotations__
         http_method = export["method"]
 
@@ -268,19 +312,36 @@ class ResourceHandler:
 
         # Call the view function with validated data
         try:
+            server_access_log.debug(
+                f"{current_user.username} calling {handler_obj.__class__.__name__}.\
+                    {export['attr']} with {validated_data}"
+            )
             result = handler_func(**validated_data)
         except Exception:
-            msg = "Exception raised when calling view function"
+            server_access_log.debug(
+                f"{current_user.username} calling {handler_obj.__class__.__name__}.\
+                    {export['attr']} error"
+            )
+            msg = f"Exception raised when calling {handler_obj.__class__.__name__}.\
+                {export['attr']}"
             log.exception(msg)
-            return jsonify({"error": msg}), 500
+
+            error = (
+                f"Error when calling {handler_obj.__class__.__name__}.{export['attr']}"
+            )
+            return jsonify({"error": error}), 500
         else:
             # Handle and serialize the result
+            server_access_log.debug(
+                f"{current_user.username} calling {handler_obj.__class__.__name__}.\
+                    {export['attr']} sucessfull -> {result}"
+            )
             return self._handle_view_result(result)
 
     def _assert_valid_type_arguments(self, export):
         """Ensure the method referenced in the export uses Pydantic arguments."""
         obj = next(iter(self._handler_dict.values()))
-        assert_valid_type_arguments(getattr(obj, export["attr"]))
+        assert_valid_type_arguments(self._get_handler_function(obj, export["attr"]))
 
     def _create_openapi_doc_for_view(self, route, export):
         """Add OpenAPI documentation for a route."""
@@ -288,7 +349,7 @@ class ResourceHandler:
         # any will do for documentation purpose
         http_method = export["method"]
         obj = next(iter(self._handler_dict.values()))
-        view_func = getattr(obj, export["attr"])
+        view_func = self._get_handler_function(obj, export["attr"])
         annotations = view_func.__annotations__
 
         # Add OpenAPI documentation root for route
@@ -338,13 +399,13 @@ class ResourceHandler:
                 # We handle complex structures by checking if param_data
                 # contains a value or a dictionary.
                 if isinstance(param_data.get(param_name), dict):
-                    return param_type.parse_obj(param_data[param_name])
+                    return param_type.model_validate(param_data[param_name])
 
                 # If its a single value and Pydantic model, pass the entire
                 # Pydantic model
-                return param_type.parse_obj(param_data)
+                return param_type.model_validate(param_data)
             except ValidationError as e:
-                msg = f"Invalid input for '{param_name}' '{e.errors}' with data"
+                msg = f"Invalid input for '{param_name}' '{e.errors()}' with data"
                 msg += f" '{param_data}' on: {request.url}"
                 raise ValueError(msg) from e
 
@@ -362,6 +423,18 @@ class ResourceHandler:
             # We consider str safe if it contains, alpha numerical
             # characters and dot "." and underscore "_"
             if validate_input_str(param_data[param_name]):
+                if param_type in (int, float, bool):
+                    # The handler expects a number/bool but the client sent a string
+                    # coerce instead of passing the raw string
+                    try:
+                        return _coerce_str_to_type(param_data[param_name], param_type)
+                    except ValueError as e:
+                        msg = (
+                            f"Invalid {param_type.__name__} input for "
+                            f"'{param_name}' '{param_data[param_name]}'"
+                            f" on: {request.url}"
+                        )
+                        raise ValueError(msg) from e
                 return param_data[param_name]
 
             msg = f"Invalid string input for '{param_name}' '{param_data[param_name]}'"
@@ -388,7 +461,7 @@ class ResourceHandler:
             # Check if the result is a Pydantic model or any other serializable object
             if isinstance(result, BaseModel):
                 # Convert Pydantic model to a dict
-                result = result.dict()
+                result = result.model_dump()
             elif isinstance(result, dict):
                 # If it's already a dictionary, it's ready for JSON serialization
                 pass
@@ -494,7 +567,7 @@ class ResourceHandler:
         msg = (
             f"Blueprint '{self._bp.name}' ({self._url_prefix}) registered with server."
         )
-        log.debug(msg)
+        server_access_log.debug(msg)
 
 
 class ComponentResourceHandler(ResourceHandler):
@@ -598,7 +671,7 @@ class AdapterResourceHandler(ResourceHandler):
             Callable: The view function.
         """
 
-        def _view_func(object_id: str, *args, **kwargs) -> any:  # noqa: ARG001
+        def _view_func(object_id: str, *_args, **_kwargs) -> any:
             # Validate object id
             if not valid_object_id(object_id):
                 msg = f"Invalid object id '{object_id}'"
@@ -615,7 +688,7 @@ class AdapterResourceHandler(ResourceHandler):
                 return jsonify({"error": msg}), 404
 
             # We ensure that the object has the desired method
-            if not hasattr(obj, export["attr"]):
+            if not self._get_handler_function(obj, export["attr"]):
                 return (
                     jsonify(
                         {

@@ -41,6 +41,8 @@ export default function GridForm(props) {
     setGridOverlayOpacity,
     show,
     toggleVisibility,
+    resizeGrid,
+    submitResizeGrid,
   } = props;
 
   const draggableRef = useRef(null);
@@ -95,10 +97,58 @@ export default function GridForm(props) {
             {vdim} x {hdim}
           </td>
           <td>{grid.numRows * grid.numCols}</td>
-          <td>
-            {grid.numRows}x{grid.numCols}
+          <td className="align-items-center d-flex gap-1">
+            <Form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitResizeGrid();
+              }}
+            >
+              <Form.Control
+                key={`${grid.id}-rows`}
+                style={{ width: '50px' }}
+                type="text"
+                defaultValue={grid.numRows}
+                onChange={(e) => {
+                  resizeGrid(e.target.value, null);
+                }}
+                onFocus={() => {
+                  if (!selected) {
+                    selectGrid([grid], false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onBlur={(e) => e.currentTarget.form.requestSubmit()}
+              />
+            </Form>
+            x
+            <Form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitResizeGrid();
+              }}
+            >
+              <Form.Control
+                key={`${grid.id}-cols`}
+                style={{ width: '50px' }}
+                type="text"
+                defaultValue={grid.numCols}
+                onChange={(e) => {
+                  resizeGrid(null, e.target.value);
+                }}
+                onFocus={() => {
+                  if (!selected) {
+                    selectGrid([grid], false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onBlur={(e) => e.currentTarget.form.requestSubmit()}
+              />
+            </Form>
           </td>
-          <td>{grid.motorPositions.phi.toFixed(2)}&deg;</td>
+          <td>{grid.motorPositions.omega.toFixed(2)}&deg;</td>
           <td>
             <Button
               size="sm"
@@ -208,7 +258,7 @@ export default function GridForm(props) {
       cancel="form"
     >
       <Row className={styles.gridForm} ref={draggableRef}>
-        <Col xs={8}>
+        <Col xs={10}>
           <Table striped hover responsive className={styles.gridTable}>
             <thead>
               <tr>
@@ -217,7 +267,7 @@ export default function GridForm(props) {
                 {show_vspace && <th>V-Space (µm)</th>}
                 <th>Dim (µm)</th>
                 <th>#Cells</th>
-                <th>R x C</th>
+                <th className="flex-fill">R x C</th>
                 <th>&Omega;</th>
                 <th />
                 <th />
@@ -227,7 +277,7 @@ export default function GridForm(props) {
             <tbody>{getGridControls()}</tbody>
           </Table>
         </Col>
-        <Col xs={4} style={{ marginTop: '20px' }}>
+        <Col xs={2} style={{ marginTop: '20px' }}>
           <Form>
             <Form.Group className="mb-2" as={Row}>
               <Col sm="4">

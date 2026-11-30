@@ -6,12 +6,14 @@ from flask_login import current_user
 from mxcubecore import HardwareRepository as HWR
 from mxcubecore.model import queue_model_objects as qmo
 from mxcubecore.model.lims_session import LimsSessionManager
-
-from mxcubeweb.core.components.component_base import ComponentBase
-from mxcubeweb.core.components.queue import (
+from mxcubecore.queuelib import (
     COLLECTED,
     UNCOLLECTED,
+    SampleNode,
+    validate_model_tolerant,
 )
+
+from mxcubeweb.core.components.component_base import ComponentBase
 from mxcubeweb.core.models.configmodels import ResourceHandlerConfigModel
 
 VALID_SAMPLE_NAME_REGEXP = re.compile("^[a-zA-Z0-9:+_-]+$")
@@ -95,6 +97,7 @@ class Lims(ComponentBase):
         # proposal_number is the session identifier
         self.select_session(proposal_number)
         self.app.usermanager.update_active_users()
+        self.app.server.emit("sessionsChanged", namespace="/hwr")
         return {}
 
     def get_proposal(self):
@@ -124,6 +127,11 @@ class Lims(ComponentBase):
 
         if loc:
             res = self.app.SAMPLE_LIST.get("sampleList").get(loc, {})
+
+        for key, sample_dict in res["sampleList"].items():
+            res["sampleList"][key] = validate_model_tolerant(
+                SampleNode, sample_dict
+            ).model_dump()
 
         return res
 
@@ -185,16 +193,17 @@ class Lims(ComponentBase):
                 "sampleID": s.get_address(),
                 "location": s.get_address(),
                 "sampleName": s.get_name() or "Sample-%s" % s.get_address(),
-                "crystalUUID": s.get_id() or s.get_address(),
+                "crystalUUID": sample_dm,
                 "proteinAcronym": (
                     s.proteinAcronym if hasattr(s, "proteinAcronym") else ""
                 ),
                 "code": sample_dm,
                 "loadable": True,
                 "state": state,
-                "container_info": (
-                    s.container_info if hasattr(s, "container_info") else {}
-                ),
+                "sc_state": s.state,
+                "puck_barcode": s.puck_barcode,
+                "puck_type": s.puck_type,
+                "sample_barcode": s.sample_barcode,
                 "image_url": s.get_image_url() or "",
                 "image_x": s.get_image_x() or "",
                 "image_y": s.get_image_y() or "",
@@ -246,7 +255,7 @@ class Lims(ComponentBase):
 
     def synch_sample_list_with_queue(self, current_queue=None):
         if not current_queue:
-            current_queue = self.app.queue.queue_to_dict(include_lims_data=True)
+            current_queue = self.app.queue.queue_to_dict()
 
         current_queue.get("sample_order", [])
 
@@ -261,6 +270,9 @@ class Lims(ComponentBase):
 
                 if data.get("proteinAcronym", ""):
                     sample.pop("proteinAcronym")
+
+                if data.get("limsID"):
+                    sample.pop("limsID", None)
 
                 # defaultSubDir and prefix are derived from proteinAcronym
                 # and/or sampleName so make sure that those are removed from
@@ -292,65 +304,6 @@ class Lims(ComponentBase):
 
         return self.app.SAMPLE_LIST["sampleList"].get(loc, {})
 
-    def apply_template(self, params, sample_model, path_template):
-        # Apply subdir template if used:
-        if "{" in params.get("subdir", ""):
-            if sample_model.crystals[0].protein_acronym:
-                params["subdir"] = params["subdir"].format(
-                    NAME=sample_model.get_name(),
-                    ACRONYM=sample_model.crystals[0].protein_acronym,
-                )
-            else:
-                stripped = params["subdir"][0 : params["subdir"].find("{")]
-                params["subdir"] = stripped + sample_model.get_name()
-
-            # The template was only applied partially if subdir ends with '-'
-            # probably because either acronym or protein name is null in LIMS
-            if params["subdir"].endswith("-"):
-                params["subdir"] = sample_model.get_name()
-
-        # Making sure that there are no ":" left from the sample name incase
-        # no synchronisation with LIMS was done
-        params["subdir"] = params["subdir"].replace(":", "-")
-
-        if "{" in params.get("prefix", ""):
-            sample = self.app.SAMPLE_LIST["sampleList"].get(sample_model.loc_str, {})
-            prefix = self.get_default_prefix(sample)
-            shape = params["shape"] if params["shape"] > 0 else ""
-            params["prefix"] = params["prefix"].format(PREFIX=prefix, POSITION=shape)
-
-            if params["prefix"].endswith("_"):
-                params["prefix"] = params["prefix"][:-1]
-
-        # mxcube web passes entire prefix as prefix, including reference, mad and wedge
-        # prefix. So we strip those before setting the actual base_prefix.
-        params["prefix"] = self.strip_prefix(path_template, params["prefix"])
-
-    def strip_prefix(self, pt, prefix):
-        """Strip the reference, wedge and mad prefix from a given prefix.
-
-        For example,
-        remove ``ref-`` from the beginning
-        and ``_w[n]`` and ``-pk``, ``-ip``, ``-ipp`` from the end.
-
-        :param PathTemplate pt: path template used to create the prefix
-        :param str prefix: prefix from the client
-        :returns: stripped prefix
-        """
-        if (
-            pt.reference_image_prefix
-            and pt.reference_image_prefix == prefix[0 : len(pt.reference_image_prefix)]
-        ):
-            prefix = prefix[len(pt.reference_image_prefix) + 1 :]
-
-        if pt.wedge_prefix and pt.wedge_prefix == prefix[-len(pt.wedge_prefix) :]:
-            prefix = prefix[: -(len(pt.wedge_prefix) + 1)]
-
-        if pt.mad_prefix and pt.mad_prefix == prefix[-len(pt.mad_prefix) :]:
-            prefix = prefix[: -(len(pt.mad_prefix) + 1)]
-
-        return prefix
-
     def get_session_manager(self) -> LimsSessionManager:
         return HWR.beamline.lims.session_manager
 
@@ -372,11 +325,13 @@ class Lims(ComponentBase):
             session_id: This is a identifier that could be proposal name or
                 ``session_id`` depending of the type of LIMS login type.
         """
-        logging.getLogger("MX3.HWR").debug("select_session session_id=%s" % session_id)
-
         # Selecting the active session in the LIMS object
         try:
             session = HWR.beamline.lims.set_active_session_by_id(session_id)
+            logging.getLogger("MX3.HWR").debug(
+                "select_session session_id=%s" % session_id
+            )
+
         except Exception as exc:
             logging.getLogger("MX3.HWR").exception(
                 "No session candidate. Force signout."

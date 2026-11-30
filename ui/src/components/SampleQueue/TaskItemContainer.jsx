@@ -1,15 +1,15 @@
 import { Collapse, ProgressBar } from 'react-bootstrap';
 import { contextMenu } from 'react-contexify';
-import { useDispatch, useSelector } from 'react-redux';
 
 import { deleteTask } from '../../actions/queue';
-import { collapseItem, selectItem } from '../../actions/queueGUI';
 import {
   TASK_COLLECT_FAILED,
   TASK_COLLECTED,
   TASK_RUNNING,
   TASK_UNCOLLECTED,
 } from '../../constants';
+import { collapseItem, selectItem } from '../../reducers/queueGUI';
+import { useAppDispatch, useAppSelector } from '../../ts-store';
 import styles from './Item.module.css';
 
 const stateBasedStyles = {
@@ -20,7 +20,7 @@ const stateBasedStyles = {
 
 /**
  * @typedef {Object} TaskData
- * @property {string} queueID
+ * @property {number} queueID
  * @property {string} type
  * @property {string} label
  * @property {{ label: string }} [parameters]
@@ -43,12 +43,12 @@ export default function TaskItemContainer({
   index,
   pointIDString,
 }) {
-  const dispatch = useDispatch();
-  const currentSampleID = useSelector((state) => state.queue.currentSampleID);
-  const displayData = useSelector(
+  const dispatch = useAppDispatch();
+  const currentSampleID = useAppSelector((state) => state.queue.current);
+  const displayData = useAppSelector(
     (state) => state.queueGUI.displayData[data.queueID] || {},
   );
-  const taskState = useSelector(
+  const taskState = useAppSelector(
     (state) =>
       state.sampleGrid.sampleList[currentSampleID]?.tasks[index]?.state,
   );
@@ -65,10 +65,10 @@ export default function TaskItemContainer({
   }
 
   function taskHeaderOnClick(e) {
-    if (!e.ctrlKey) {
-      dispatch(collapseItem(data.queueID));
-    } else {
+    if (e.ctrlKey) {
       dispatch(selectItem(data.queueID));
+    } else {
+      dispatch(collapseItem(data.queueID));
     }
   }
 
@@ -140,10 +140,7 @@ export default function TaskItemContainer({
             />
           )}
         </div>
-        <Collapse
-          id={`collapse-${data.queueID}`}
-          in={Boolean(displayData.collapsed)}
-        >
+        <Collapse id={`collapse-${data.queueID}`} in={displayData.collapsed}>
           {children}
         </Collapse>
       </div>

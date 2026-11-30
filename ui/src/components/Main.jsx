@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { Stack } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 import { Outlet, useLocation } from 'react-router-dom';
 
@@ -42,7 +41,7 @@ function Main() {
   }
 
   return (
-    <div className={styles.main}>
+    <div className={styles.root}>
       {showReadOnlyDiv && (
         <div
           className={styles.readOnly}
@@ -66,9 +65,9 @@ function Main() {
 
       <MXNavbar />
 
-      <Stack className="mb-4" gap={2}>
+      <main className={styles.main}>
         <Outlet />
-      </Stack>
+      </main>
 
       <ChatWidget />
     </div>

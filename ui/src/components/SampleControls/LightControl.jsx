@@ -2,11 +2,11 @@
 import { Button, OverlayTrigger, Popover } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 
-import { sendExecuteCommand } from '../../api/hardware-object';
 import {
   setAttribute,
   updateBeamlineHardwareObjectAction,
 } from '../../actions/beamline';
+import { sendExecuteCommand } from '../../api/hardware-object';
 import { HW_STATE } from '../../constants';
 import styles from './SampleControls.module.css';
 
@@ -58,7 +58,7 @@ function LightControl(props) {
               value={light.value}
               disabled={light.state !== HW_STATE.READY}
               onChange={(evt) =>
-                dispatch(setAttribute(hwoId, evt.target.value))
+                dispatch(setAttribute(hwoId, Number(evt.target.value)))
               }
             />
           </Popover>

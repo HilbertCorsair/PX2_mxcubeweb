@@ -4,16 +4,16 @@ from typing import ClassVar
 
 from mxcubecore.BaseHardwareObjects import HardwareObject
 from mxcubecore.HardwareObjects.BeamlineActions import BeamlineActions
+from mxcubecore.queuelib import (
+    FAILED,
+    READY,
+    RUNNING,
+)
 from pydantic import (
     BaseModel,
 )
 
 from mxcubeweb.core.adapter.adapter_base import AdapterBase
-from mxcubeweb.core.components.queue import (
-    FAILED,
-    READY,
-    RUNNING,
-)
 from mxcubeweb.core.models.adaptermodels import (
     BeamlineActionInputModel,
     HOActuatorValueChangeModel,
@@ -118,6 +118,7 @@ class BeamlineActionAdapter(AdapterBase):
         """Stop the execution."""
         for cmd in self._ho.get_commands():
             self._ho.abort_command(cmd.name())
+        return {}
 
     def _valid_action_input(self, value: dict | list) -> bool:
         """Validate the action input value.
@@ -168,6 +169,8 @@ class BeamlineActionAdapter(AdapterBase):
             msg = f"Action cannot run: command {value.cmd} does not exist"
             logging.getLogger("MX3.HWR").exception(msg)
             raise
+
+        return {}
 
     def get_all_actions(self) -> ActionsList:
         actions: list[Action] = []

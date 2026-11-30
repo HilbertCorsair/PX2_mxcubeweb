@@ -1,4 +1,4 @@
-import { Button, Card, ButtonGroup } from 'react-bootstrap';
+import { Button, ButtonGroup, Card } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 
 import { sendCommand } from '../../actions/sampleChanger';

@@ -1,7 +1,8 @@
-/* eslint-disable react/destructuring-assignment */
-import React from 'react';
 import { Item, Menu } from 'react-contexify';
 
+import { addTask } from '../../actions/queue';
+import { showTaskForm } from '../../actions/taskForm';
+import { useAppDispatch, useAppSelector } from '../../ts-store';
 import CharacterisationTaskItem from './CharacterisationTaskItem';
 import EnergyScanTaskItem from './EnergyScanTaskItem';
 import TaskItem from './TaskItem';
@@ -9,58 +10,23 @@ import styles from './Tree.module.css';
 import WorkflowTaskItem from './WorkflowTaskItem';
 import XRFTaskItem from './XRFTaskItem';
 
-export default class CurrentTree extends React.Component {
-  constructor(props) {
-    super(props);
-    this.showInterleavedDialog = this.showInterleavedDialog.bind(this);
-    this.interleavedAvailable = this.interleavedAvailable.bind(this);
-    this.selectedTasks = this.selectedTasks.bind(this);
-    this.duplicateTask = this.duplicateTask.bind(this);
-  }
+function CurrentTree(props) {
+  const { currentSample } = props;
+  const { sampleID: sampleId, tasks = [] } = currentSample;
 
-  selectedTasks() {
-    const selectedTasks = [];
-    const taskList = this.props.sampleList[this.props.mounted]
-      ? this.props.sampleList[this.props.mounted].tasks
-      : [];
+  const dispatch = useAppDispatch();
+  const displayData = useAppSelector((state) => state.queueGUI.displayData);
 
-    taskList.forEach((task, taskIdx) => {
-      const displayData = this.props.displayData[task.queueID];
+  const selectedTasks = tasks.filter((t) => displayData[t.queueID]?.selected);
 
-      if (displayData && displayData.selected) {
-        const tData =
-          this.props.sampleList[this.props.mounted].tasks[
-            Number.parseInt(taskIdx, 10)
-          ];
+  const isInterleavedAvailable =
+    selectedTasks.length > 1 &&
+    selectedTasks.every(
+      (t) => t.type === 'DataCollection' && !t.parameters.helical,
+    );
 
-        if (tData) {
-          selectedTasks.push(tData);
-        }
-      }
-    });
-
-    return selectedTasks;
-  }
-
-  interleavedAvailable() {
-    let available = false;
-    const selectedTasks = this.selectedTasks();
-
-    // Interleaved is only available if more than one DataCollection task is selected
-    available = selectedTasks.length > 1;
-
-    // Available if more than one item selected and only DataCollection tasks are selected.
-    selectedTasks.forEach((task) => {
-      if (task.type !== 'DataCollection' || task.parameters.helical === true) {
-        available = false;
-      }
-    });
-
-    return available;
-  }
-
-  duplicateTask(taskIndex) {
-    const task = this.props.sampleList[this.props.mounted].tasks[taskIndex];
+  function duplicateTask(taskIndex) {
+    const task = tasks[taskIndex];
 
     if (task) {
       const tpars = {
@@ -68,164 +34,99 @@ export default class CurrentTree extends React.Component {
         label: task.label,
         ...task.parameters,
       };
-      this.props.addTask([task.sampleID], tpars, false);
+      dispatch(addTask([task.sampleID], tpars, false));
     }
   }
 
-  showInterleavedDialog() {
-    const wedges = [];
-    const taskIndexList = [];
-
-    Object.values(this.props.sampleList[this.props.mounted].tasks).forEach(
-      (task, taskIdx) => {
-        if (this.props.displayData[task.queueID].selected) {
-          wedges.push(
-            this.props.sampleList[this.props.mounted].tasks[
-              Number.parseInt(taskIdx, 10)
-            ],
-          );
-          taskIndexList.push(taskIdx);
-        }
-      },
-    );
-
-    this.props.showForm(
-      'Interleaved',
-      [this.props.mounted],
-      { type: 'DataCollection', parameters: { taskIndexList, wedges } },
-      -1,
+  function showInterleavedDialog() {
+    dispatch(
+      showTaskForm(
+        'Interleaved',
+        [sampleId],
+        {
+          type: 'DataCollection',
+          parameters: {
+            taskIndexList: selectedTasks.map((t) => t.taskIndex),
+            wedges: [...selectedTasks],
+          },
+        },
+        -1,
+      ),
     );
   }
 
-  render() {
-    const sampleId = this.props.mounted;
-    let sampleData = {};
-    let sampleTasks = [];
-
-    if (sampleId) {
-      sampleData = this.props.sampleList[sampleId];
-      sampleTasks = sampleData ? this.props.sampleList[sampleId].tasks : [];
-    }
-
-    if (!this.props.show) {
-      return <div />;
-    }
-    return (
-      <div>
-        <div style={{ top: '6%', height: '69%' }} className={styles.listBody}>
-          {sampleTasks.map((taskData, i) => {
-            let task = null;
-
-            switch (taskData.type) {
-              case 'Workflow':
-              case 'GphlWorkflow': {
-                task = (
-                  <WorkflowTaskItem
-                    key={taskData.queueID}
-                    index={i}
-                    id={`${taskData.queueID}`}
-                    data={taskData}
-                    sampleId={sampleData.sampleID}
-                    checked={this.props.checked}
-                    showForm={this.props.showForm}
-                    shapes={this.props.shapes}
-                    showDialog={this.props.showDialog}
-                    showWorkflowParametersDialog={
-                      this.props.showWorkflowParametersDialog
-                    }
-                  />
-                );
-
-                break;
-              }
-              case 'xrf_spectrum': {
-                task = (
-                  <XRFTaskItem
-                    key={taskData.queueID}
-                    index={i}
-                    id={`${taskData.queueID}`}
-                    data={taskData}
-                    sampleId={sampleData.sampleID}
-                    checked={this.props.checked}
-                    showForm={this.props.showForm}
-                    plotsData={this.props.plotsData}
-                    plotsInfo={this.props.plotsInfo}
-                    showDialog={this.props.showDialog}
-                  />
-                );
-
-                break;
-              }
-              case 'energy_scan': {
-                task = (
-                  <EnergyScanTaskItem
-                    key={taskData.queueID}
-                    index={i}
-                    id={`${taskData.queueID}`}
-                    data={taskData}
-                    sampleId={sampleData.sampleID}
-                    checked={this.props.checked}
-                    showForm={this.props.showForm}
-                    shapes={this.props.shapes}
-                    showDialog={this.props.showDialog}
-                  />
-                );
-
-                break;
-              }
-              case 'Characterisation': {
-                task = (
-                  <CharacterisationTaskItem
-                    key={taskData.queueID}
-                    index={i}
-                    id={`${taskData.queueID}`}
-                    data={taskData}
-                    sampleId={sampleData.sampleID}
-                    checked={this.props.checked}
-                    state={
-                      this.props.sampleList[taskData.sampleID].tasks[i].state
-                    }
-                    showForm={this.props.showForm}
-                    addTask={this.props.addTask}
-                    shapes={this.props.shapes}
-                    showDialog={this.props.showDialog}
-                  />
-                );
-
-                break;
-              }
-              default: {
-                task = (
-                  <TaskItem
-                    key={taskData.queueID}
-                    index={i}
-                    id={`${taskData.queueID}`}
-                    data={taskData}
-                    sampleId={sampleData.sampleID}
-                    checked={this.props.checked}
-                    showForm={this.props.showForm}
-                    shapes={this.props.shapes}
-                    showDialog={this.props.showDialog}
-                  />
-                );
-              }
+  return (
+    <>
+      <div className={styles.listBody}>
+        {tasks.map((taskData, i) => {
+          switch (taskData.type) {
+            case 'Workflow':
+            case 'GphlWorkflow': {
+              return (
+                <WorkflowTaskItem
+                  key={taskData.queueID}
+                  index={i}
+                  data={taskData}
+                />
+              );
             }
-
-            return task;
-          })}
-        </div>
-        <Menu id="currentSampleQueueContextMenu">
-          <Item
-            onClick={this.showInterleavedDialog}
-            disabled={!this.interleavedAvailable()}
-          >
-            Create interleaved data collection
-          </Item>
-          <Item onClick={({ props }) => this.duplicateTask(props.taskIndex)}>
-            Duplicate this item
-          </Item>
-        </Menu>
+            case 'xrf_spectrum': {
+              return (
+                <XRFTaskItem
+                  key={taskData.queueID}
+                  index={i}
+                  data={taskData}
+                  sampleId={sampleId}
+                />
+              );
+            }
+            case 'energy_scan': {
+              return (
+                <EnergyScanTaskItem
+                  key={taskData.queueID}
+                  index={i}
+                  data={taskData}
+                  sampleId={sampleId}
+                />
+              );
+            }
+            case 'Characterisation': {
+              return (
+                <CharacterisationTaskItem
+                  key={taskData.queueID}
+                  index={i}
+                  data={taskData}
+                  sampleId={sampleId}
+                />
+              );
+            }
+            default: {
+              return (
+                <TaskItem
+                  key={taskData.queueID}
+                  index={i}
+                  data={taskData}
+                  sampleId={sampleId}
+                />
+              );
+            }
+          }
+        })}
       </div>
-    );
-  }
+
+      <Menu id="currentSampleQueueContextMenu">
+        <Item
+          onClick={() => showInterleavedDialog()}
+          disabled={!isInterleavedAvailable}
+        >
+          Create interleaved data collection
+        </Item>
+        <Item onClick={({ props: pp }) => duplicateTask(pp.taskIndex)}>
+          Duplicate this item
+        </Item>
+      </Menu>
+    </>
+  );
 }
+
+export default CurrentTree;

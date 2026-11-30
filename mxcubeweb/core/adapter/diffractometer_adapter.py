@@ -4,18 +4,21 @@ from mxcubecore.HardwareObjects import GenericDiffractometer, MiniDiff
 from mxcubecore.HardwareObjects.abstract import AbstractDiffractometer
 
 from mxcubeweb.core.adapter.adapter_base import AdapterBase
+from mxcubeweb.core.models.adaptermodels import ChipCalibrationInputModel
 from mxcubeweb.core.models.configmodels import ResourceHandlerConfigModel
 
 resource_handler_config = ResourceHandlerConfigModel(
-    commands=["set_chip_layout", "set_phase"],
+    commands=[
+        "set_chip_layout",
+        "set_phase",
+        "use_position_for_calibration",
+        "ir_auto_focus",
+    ],
     attributes=["data", "get_value", "head_configuration"],
 )
 
 
 class DiffractometerAdapter(AdapterBase):
-    ATTRIBUTES = ["head_configuration"]
-    METHODS = ["set_chip_layout"]
-
     SUPPORTED_TYPES: ClassVar[list[object]] = [
         MiniDiff.MiniDiff,
         GenericDiffractometer.GenericDiffractometer,
@@ -47,7 +50,7 @@ class DiffractometerAdapter(AdapterBase):
 
     def get_value(self) -> dict:
         return {
-            "currentPhase": self._ho.get_current_phase(),
+            "currentPhase": self._ho.get_phase().name,
             "phaseList": self._ho.get_phase_list(),
         }
 
@@ -58,8 +61,8 @@ class DiffractometerAdapter(AdapterBase):
         return "READY" if self._ho.is_ready() else "BUSY"
 
     def head_configuration(self) -> dict:
-        data = self._ho.get_head_configuration()
-        return data.dict() if data else {}
+        data = self._ho.get_chip_configuration()
+        return data.model_dump() if data else {}
 
     def set_chip_layout(
         self,
@@ -71,3 +74,9 @@ class DiffractometerAdapter(AdapterBase):
     def set_phase(self, phase: str) -> bool:
         self._ho.set_phase(phase)
         return True
+
+    def use_position_for_calibration(self, data: ChipCalibrationInputModel) -> bool:
+        return self._ho.use_position_for_calibration(data.model_dump())
+
+    def ir_auto_focus(self) -> bool:
+        return self._ho.ir_auto_focus()

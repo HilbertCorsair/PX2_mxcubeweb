@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
+import { Button } from 'react-bootstrap';
 import { useErrorBoundary } from 'react-error-boundary';
 import { useDispatch, useSelector } from 'react-redux';
-import { Button } from 'react-bootstrap';
 import {
   createBrowserRouter,
   Navigate,
@@ -37,7 +37,8 @@ function RouteError() {
     <div className="p-4">
       <h3 className="mb-3">Something went wrong</h3>
       <p className="mb-2">
-        We are terribly sorry but an error occurred: <code>{String(error)}</code>
+        We are terribly sorry but an error occurred:{' '}
+        <code>{String(error)}</code>
       </p>
       <p>
         Reloading the page might fix the issue. If it remains, please contact

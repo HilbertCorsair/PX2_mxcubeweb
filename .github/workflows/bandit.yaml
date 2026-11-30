@@ -1,0 +1,75 @@
+---
+
+name: Bandit
+
+"on":
+  pull_request: null
+  merge_group: null
+  push:
+    branches:
+      - develop
+      - master
+  workflow_dispatch: null
+
+# Cancel outdated runs of the same pull request, but never runs on branches
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  bandit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install bandit[sarif]
+
+      - name: Extract Bandit skips from ruff.toml
+        id: bandit_skips
+        run: |
+          SKIPS=$(python3 - <<'PY'
+          import re
+          import tomllib as toml
+          with open('ruff.toml', 'rb') as f:
+              config = toml.load(f)
+          all_codes = config.get('lint', {}).get('ignore', [])
+          for codes in config.get('lint', {}).get('per-file-ignores', {}).values():
+              all_codes.extend(codes)
+          bandit_codes = [c for c in set(all_codes) if re.match(r'^S\d{3}$', c)]
+          print(','.join(sorted(bandit_codes)))
+          PY
+          )
+          echo "skips=$SKIPS" >> $GITHUB_OUTPUT
+
+      - name: Run Bandit Scan
+        run: |
+          SKIP_PARAM="${{ steps.bandit_skips.outputs.skips }}"
+          bandit -r mxcubeweb/ -f sarif -o results.sarif --exclude ./test/ \
+            --severity-level medium --confidence-level medium \
+            ${SKIP_PARAM:+--skip $SKIP_PARAM}
+        continue-on-error: false
+
+      - name: Upload Bandit results as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bandit-results
+          path: results.sarif
+        if: always()
+
+      - name: Upload SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+        continue-on-error: true

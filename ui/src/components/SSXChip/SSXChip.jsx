@@ -1,180 +1,253 @@
-/* eslint-disable react/destructuring-assignment */
-/* eslint-disable jsx-a11y/control-has-associated-label */
 /* eslint-disable react/jsx-key */
-/* eslint-disable react/no-unused-state */
-import 'fabric';
-import './ssxchipcontrol.css';
 
-import React from 'react';
-import { Button, Card, Col, Form, Row } from 'react-bootstrap';
-import { contextMenu, Item, Menu, Separator } from 'react-contexify';
+import { createSelector } from '@reduxjs/toolkit';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Card, Col, Container, Form, Row } from 'react-bootstrap';
+import { useDispatch, useSelector } from 'react-redux';
 
+import { executeCommand, setAttribute } from '../../actions/beamline';
+import { showTaskForm } from '../../actions/taskForm';
 import MotorInput from '../MotorInput/MotorInput';
+import { initChipCanvas, initFoilCanvas } from './ChipCanvasUtils';
+import ChipContextMenu from './ChipContextMenu';
+import styles from './ssxchipcontrol.module.css';
 
-const { fabric } = globalThis;
-
-function _GridData(fabricObject) {
-  return {
-    screenCoord: [fabricObject.top, fabricObject.left],
-    top: fabricObject.top,
-    left: fabricObject.left,
-    width: fabricObject.width,
-    height: fabricObject.height,
-    cellWidth: fabricObject.width,
-    cellHeight: fabricObject.height,
-    cellVSpace: 0,
-    cellHSpace: 0,
-    numCols: 1,
-    numRows: 1,
-    cellCountFun: null,
-    selected: false,
-    id: null,
-    result: null,
-    pixelsPerMMX: 1,
-    pixelsPerMMY: 1,
-  };
+function selectShapes(state) {
+  return state.shapes;
 }
 
-function ChipContextMenu(props) {
-  return (
-    <Menu id="chip-context-menu">
-      <li role="heading" aria-level="2" className="dropdown-header">
-        <b>Chip</b>
-      </li>
-      <Separator />
-      <Item id="moveto" data={{}} onClick={props.onMoveTo}>
-        Move to
-      </Item>
-      <Item id="addtask" data={{}} onClick={props.onAddTask}>
-        Add to queue
-      </Item>
-    </Menu>
+const selectGrids = createSelector([selectShapes], (shapes = {}) => {
+  const grids = {};
+
+  Object.values(shapes).forEach((shape) => {
+    if (shape.t === 'G') {
+      grids[shape.id] = shape;
+    }
+  });
+
+  return Object.values(grids);
+});
+
+export default function SSXChip() {
+  const canvasRef = useRef(null);
+  const detailCanvasRef = useRef(null);
+  const freeFormCanvasRef = useRef(null);
+
+  const dispatch = useDispatch();
+  const currentSampleID = useSelector((state) => state.queue.current);
+  const sampleData = useSelector(
+    (state) => state.sampleGrid.sampleList[currentSampleID],
   );
-}
+  const defaultParameters = useSelector(
+    (state) => state.taskForm.defaultParameters,
+  );
+  const groupFolder = useSelector((state) => state.queue.groupFolder);
+  const gridList = useSelector(selectGrids);
+  const hardwareObjects = useSelector(
+    (state) => state.beamline.hardwareObjects,
+  );
+  const uiproperties = useSelector(
+    (state) => state.uiproperties.sample_view_motors,
+  );
 
-// eslint-disable-next-line react/no-multi-comp
-export default class SSXChip extends React.Component {
-  constructor(props) {
-    super(props);
-    this.canvasRef = React.createRef();
-    this.detailCanvasRef = React.createRef();
-    this.freeFormCanvasRef = React.createRef();
-    this.fc = null;
-    this.detailCanvas = null;
-    this.freeFormCanvas = null;
-    this.handleKeyDown = this.handleKeyDown.bind(this);
-    this.handleSubmit = this.handleSubmit.bind(this);
+  const sampleVerticalUiProp = uiproperties.components.find(
+    (el) => el.role === 'sample_vertical',
+  );
 
-    const currentChipLayout =
-      this.props.chipLayoutList[this.props.currentLayoutName];
+  const sampleHorizontalUiProp = uiproperties.components.find(
+    (el) => el.role === 'sample_horizontal',
+  );
 
-    this.state = {
-      top_left_x: currentChipLayout.calibration_data.top_left[0],
-      top_left_y: currentChipLayout.calibration_data.top_left[1],
-      top_left_z: currentChipLayout.calibration_data.top_left[1],
-      top_right_x: currentChipLayout.calibration_data.top_right[0],
-      top_right_y: currentChipLayout.calibration_data.top_right[0],
-      top_right_z: currentChipLayout.calibration_data.top_right[1],
-      bottom_left_x: currentChipLayout.calibration_data.bottom_left[0],
-      bottom_left_y: currentChipLayout.calibration_data.bottom_left[0],
-      bottom_left_z: currentChipLayout.calibration_data.bottom_left[1],
-      currentLayoutName: this.props.currentLayoutName,
-    };
+  const focus = uiproperties.components.find((el) => el.role === 'focus');
 
-    // Fix
-    this.rect = null;
-    this.isDown = false;
-    this.origX = 0; // eslint-disable-line react/no-unused-class-component-methods
-    this.origY = 0; // eslint-disable-line react/no-unused-class-component-methods
+  const sampleMotorVertical = hardwareObjects[sampleVerticalUiProp.attribute];
+  const sampleMotorHorizontal =
+    hardwareObjects[sampleHorizontalUiProp.attribute];
+  const focusMotor = hardwareObjects[focus.attribute];
+
+  const headConfiguration =
+    hardwareObjects.diffractometer.attributes.head_configuration ?? {};
+
+  const chipLayoutList = headConfiguration.available;
+  const _chipLayout = chipLayoutList[headConfiguration.current];
+
+  const [chipState, setChipState] = useState({
+    top_left_x: _chipLayout.calibration_data.top_left[0],
+    top_left_y: _chipLayout.calibration_data.top_left[1],
+    top_left_z: _chipLayout.calibration_data.top_left[2],
+    top_right_x: _chipLayout.calibration_data.top_right[0],
+    top_right_y: _chipLayout.calibration_data.top_right[1],
+    top_right_z: _chipLayout.calibration_data.top_right[2],
+    bottom_left_x: _chipLayout.calibration_data.bottom_left[0],
+    bottom_left_y: _chipLayout.calibration_data.bottom_left[1],
+    bottom_left_z: _chipLayout.calibration_data.bottom_left[2],
+    bottom_right_x: _chipLayout.calibration_data.bottom_right[0],
+    bottom_right_y: _chipLayout.calibration_data.bottom_right[1],
+    bottom_right_z: _chipLayout.calibration_data.bottom_right[2],
+    currentLayoutName: headConfiguration.current,
+  });
+
+  const [activePosition, setActivePosition] = useState('');
+
+  const initialCalibratedPos = {
+    top_left: [],
+    top_right: [],
+    bottom_right: [],
+    bottom_left: [],
+  };
+
+  const [calibratedPositions, setCalibratedPositions] = useState({
+    ...initialCalibratedPos,
+  });
+
+  function setCalibratedPosition(name) {
+    setCalibratedPositions((prevState) => ({
+      ...prevState,
+      [name]: [
+        sampleMotorHorizontal.value,
+        sampleMotorVertical.value,
+        focusMotor.value,
+      ],
+    }));
   }
 
-  componentDidMount() {
-    document.addEventListener('keydown', this.handleKeyDown);
-    const currentChipLayout =
-      this.props.chipLayoutList[this.props.currentLayoutName];
-    const holderType = currentChipLayout.holder_type;
+  function handleAddTask(triggerEvent) {
+    const sid = -1;
+
+    dispatch(
+      showTaskForm(
+        'Generic',
+        [currentSampleID],
+        {
+          parameters: {
+            ...defaultParameters.ssx_chip_collection.acq_parameters,
+            name: 'SSX Collection',
+            prefix: sampleData.defaultPrefix,
+            subdir: `${groupFolder}${sampleData.defaultSubDir}`,
+            cell_count: 0,
+            numRows: 0,
+            numCols: 0,
+            selection: triggerEvent.props.selection,
+          },
+          type: 'ssx_chip_collection',
+        },
+        sid,
+      ),
+    );
+  }
+
+  function initCanvas() {
+    const holderType = chipLayoutList[chipState.currentLayoutName].holder_type;
+    let canvas = null;
 
     if (holderType === 'KNOWN_GEOMETRY') {
-      this.initChipCanvas();
+      canvas = initChipCanvas(chipLayoutList[chipState.currentLayoutName]);
     } else if (holderType === 'FREE_GEOMETRY') {
-      this.initFoilCanvas();
-    }
-  }
-
-  componentDidUpdate() {
-    const currentChipLayout =
-      this.props.chipLayoutList[this.props.currentLayoutName];
-    const holderType = currentChipLayout.holder_type;
-
-    if (holderType === 'KNOWN_GEOMETRY') {
-      this.initChipCanvas();
-    } else if (holderType === 'FREE_GEOMETRY') {
-      this.initFoilCanvas();
-    }
-  }
-
-  componentWillUnmount() {
-    document.removeEventListener('keydown', this.handleKeyDown);
-  }
-
-  handleKeyDown(event) {
-    if ([8, 46].includes(event.which)) {
-      this.freeFormCanvas.remove(this.freeFormCanvas.getActiveObject());
-      this.freeFormCanvas.renderAll();
+      canvas = initFoilCanvas(gridList);
     }
 
-    return false;
+    return canvas;
   }
 
-  handleInputValueChange(key, event) {
-    this.setState({ [key]: event.target.value });
-  }
+  useEffect(() => {
+    initCanvas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chipState]);
 
-  handleSubmit(key, e) {
+  function handleSubmit(key, e, arg) {
     switch (key) {
+      case 'move_to': {
+        dispatch(
+          setAttribute(sampleMotorHorizontal.name, chipState[`${arg}_x`]),
+        );
+        dispatch(setAttribute(sampleMotorVertical.name, chipState[`${arg}_y`]));
+        dispatch(setAttribute(focusMotor.name, chipState[`${arg}_z`]));
+        break;
+      }
       case 'top_left': {
-        this.props.setAttribute(
-          this.props.sampleMotorVerticalName,
-          this.state.top_left_x,
-        );
-        this.props.setAttribute(
-          this.props.sampleMotorHorizontalName,
-          this.state.top_left_y,
-        );
-
+        setActivePosition(key);
         break;
       }
       case 'top_right': {
-        this.props.setAttribute(
-          this.props.sampleMotorVerticalName,
-          this.state.top_right_x,
-        );
-        this.props.setAttribute(
-          this.props.sampleMotorHorizontalName,
-          this.state.top_right_y,
+        setActivePosition(key);
+        break;
+      }
+      case 'bottom_left': {
+        setActivePosition(key);
+        break;
+      }
+      case 'bottom_right': {
+        setActivePosition(key);
+        break;
+      }
+      case 'next': {
+        break;
+      }
+      case 'save': {
+        setCalibratedPosition(activePosition);
+        break;
+      }
+      case 'clear': {
+        setCalibratedPositions({
+          ...calibratedPositions,
+          [activePosition]: [],
+        });
+        break;
+      }
+      case 'clear_all': {
+        setCalibratedPositions({ ...initialCalibratedPos });
+        break;
+      }
+      case 'set_layout': {
+        const chipLayout = chipLayoutList[e.target.value];
+
+        setChipState({
+          top_left_x: chipLayout.calibration_data.top_left[0],
+          top_left_y: chipLayout.calibration_data.top_left[1],
+          top_left_z: chipLayout.calibration_data.top_left[2],
+          top_right_x: chipLayout.calibration_data.top_right[0],
+          top_right_y: chipLayout.calibration_data.top_right[1],
+          top_right_z: chipLayout.calibration_data.top_right[2],
+          bottom_left_x: chipLayout.calibration_data.bottom_left[0],
+          bottom_left_y: chipLayout.calibration_data.bottom_left[1],
+          bottom_left_z: chipLayout.calibration_data.bottom_left[2],
+          currentLayoutName: e.target.value,
+        });
+
+        dispatch(
+          executeCommand(
+            'diffractometer',
+            'diffractometer',
+            'set_chip_layout',
+            {
+              layout_name: e.target.value,
+            },
+          ),
         );
 
         break;
       }
-      case 'set_layout': {
-        const currentChipLayout = this.props.chipLayoutList[e.target.value];
+      case 'apply': {
+        dispatch(
+          executeCommand(
+            'diffractometer',
+            'diffractometer',
+            'use_position_for_calibration',
+            { data: calibratedPositions },
+          ),
+        );
 
-        this.setState({
-          top_left_x: currentChipLayout.calibration_data.top_left[0],
-          top_left_y: currentChipLayout.calibration_data.top_left[1],
-          top_left_z: currentChipLayout.calibration_data.top_left[1],
-          top_right_x: currentChipLayout.calibration_data.top_right[0],
-          top_right_y: currentChipLayout.calibration_data.top_right[0],
-          top_right_z: currentChipLayout.calibration_data.top_right[1],
-          bottom_left_x: currentChipLayout.calibration_data.bottom_left[0],
-          bottom_left_y: currentChipLayout.calibration_data.bottom_left[0],
-          bottom_left_z: currentChipLayout.calibration_data.bottom_left[1],
-          currentLayoutName: e.target.value,
-        });
-
-        this.props.sendExecuteCommand('diffractometer', 'set_chip_layout', {
-          layout_name: e.target.value,
-        });
+        break;
+      }
+      case 'ir_auto_focus': {
+        dispatch(
+          executeCommand(
+            'diffractometer',
+            'diffractometer',
+            'ir_auto_focus',
+            {},
+          ),
+        );
 
         break;
       }
@@ -182,596 +255,188 @@ export default class SSXChip extends React.Component {
     }
   }
 
-  showContextMenu(event, selection) {
-    contextMenu.show({
-      id: 'chip-context-menu',
-      event: event.e,
-      position: {
-        x: event.e.offsetX + 15,
-        y: event.e.offsetY + 55,
-      },
-      props: {
-        selection,
-      },
-    });
-  }
-
-  renderChip(
-    chipSizeX,
-    chipSizeY,
-    rows,
-    cols,
-    blockSizeX,
-    blockSizeY,
-    spacing,
-    offset,
-    rowLabels = [],
-    colLabels = [],
-  ) {
-    const objects = [];
-
-    objects.push(
-      new fabric.Rect({
-        top: 0,
-        left: 0,
-        width: chipSizeX,
-        height: chipSizeY,
-        selectable: false,
-        hasControls: false,
-        borderColor: '#fff',
-        lockMovementX: true,
-        lockMovementY: true,
-        lockScalingX: true,
-        lockScalingY: true,
-        lockSkewingX: true,
-        lockSkewingY: true,
-        lockRotation: true,
-        hoverCursor: 'arrow',
-        type: 'CHIP',
-        objectIndex: [],
-      }),
-    );
-
-    // Add lables
-
-    for (let ci = 0; ci < cols; ci++) {
-      let label = (ci + 1).toString();
-
-      if (colLabels.length > 0) {
-        label = colLabels[ci];
-      }
-
-      objects.push(
-        new fabric.Text(label, {
-          top: offset / 2,
-          left:
-            ci * (blockSizeX + spacing) + offset + blockSizeX + blockSizeX / 4,
-          fontSize: blockSizeX * 0.7,
-          fontFamily: 'arial',
-          fill: '#f55',
-          objectCaching: false,
-          selectable: false,
-          hasControls: false,
-          borderColor: '#fff',
-          lockMovementX: true,
-          lockMovementY: true,
-          lockScalingX: true,
-          lockScalingY: true,
-          lockSkewingX: true,
-          lockSkewingY: true,
-          lockRotation: true,
-          hoverCursor: 'pointer',
-          type: 'BLOCK',
-        }),
-      );
+  function getButtonVariant(name) {
+    if (calibratedPositions[name]?.length > 0) {
+      return 'success';
     }
 
-    for (let ri = 0; ri < rows; ri++) {
-      let label = (ri + 1).toString();
-
-      if (colLabels.length > 0) {
-        label = rowLabels[ri];
-      }
-
-      objects.push(
-        new fabric.Text(label, {
-          top: ri * (blockSizeY + spacing) + offset + blockSizeY,
-          left: offset / 2,
-          fontSize: blockSizeX * 0.7,
-          fontFamily: 'arial',
-          fill: '#f55',
-          objectCaching: false,
-          selectable: false,
-          hasControls: false,
-          borderColor: '#fff',
-          lockMovementX: true,
-          lockMovementY: true,
-          lockScalingX: true,
-          lockScalingY: true,
-          lockSkewingX: true,
-          lockSkewingY: true,
-          lockRotation: true,
-          hoverCursor: 'pointer',
-          type: 'BLOCK',
-        }),
-      );
-    }
-
-    for (let ri = 0; ri < rows; ri++) {
-      for (let ci = 0; ci < cols; ci++) {
-        objects.push(
-          new fabric.Rect({
-            top: ri * (blockSizeY + spacing) + offset + blockSizeY,
-            left: ci * (blockSizeX + spacing) + offset + blockSizeX,
-            width: blockSizeX,
-            height: blockSizeY,
-            fontFamily: 'arial',
-            fill: '#f55',
-            objectCaching: false,
-            hasControls: false,
-            borderColor: '#fff',
-            lockMovementX: true,
-            lockMovementY: true,
-            lockScalingX: true,
-            lockScalingY: true,
-            lockSkewingX: true,
-            lockSkewingY: true,
-            lockRotation: true,
-            hoverCursor: 'pointer',
-            type: 'BLOCK',
-            objectIndex: [ri, ci],
-          }),
-        );
-      }
-    }
-
-    return objects;
+    return activePosition === name ? 'outline-primary' : 'outline-secondary';
   }
 
-  initChipCanvas() {
-    const currentChipLayout =
-      this.props.chipLayoutList[this.props.currentLayoutName];
-    const [chipConfig] = currentChipLayout.sections;
+  const holderType = chipLayoutList[chipState.currentLayoutName].holder_type;
+  const chipVisible = holderType === 'KNOWN_GEOMETRY' ? '' : 'd-none';
+  const foilVisible = holderType === 'FREE_GEOMETRY' ? '' : 'd-none';
+  const calibratedCount = Object.values(calibratedPositions).filter(
+    (arr) => arr.length > 0,
+  ).length;
 
-    const numRows = chipConfig.number_of_rows;
-    const numCols = chipConfig.number_of_collumns;
-    const [blockSizeX, blockSizeY] = chipConfig.block_size;
-    const rowLabels = chipConfig.row_labels;
-    const colLabels = chipConfig.column_lables;
-
-    const [offset, spacing] = chipConfig.block_spacing;
-    const [numTargetsX, numTargetsY] = chipConfig.targets_per_block;
-
-    const canvasWidth = numCols * (blockSizeX + spacing) + offset + blockSizeX;
-    const canvasHeight = numRows * (blockSizeY + spacing) + offset + blockSizeY;
-
-    const canvas = new fabric.Canvas('chip-canvas', {
-      width: canvasWidth,
-      height: canvasHeight,
-      backgroundColor: '#CCC',
-      preserveObjectStacking: true,
-      altSelectionKey: 'ctrlKey',
-      selectionKey: 'ctrlKey',
-      fireRightClick: true,
-      stopContextMenu: true,
-      renderOnAddRemove: false,
-    });
-
-    const detailCanvas = new fabric.Canvas('chip-detail-canvas', {
-      width: canvasWidth,
-      height: canvasHeight,
-      backgroundColor: '#CCC',
-      preserveObjectStacking: true,
-      altSelectionKey: 'ctrlKey',
-      selectionKey: 'ctrlKey',
-      fireRightClick: true,
-      stopContextMenu: true,
-      renderOnAddRemove: false,
-    });
-
-    this.fc = canvas;
-    this.detailCanvas = detailCanvas;
-
-    this.fc.on('mouse:down', (event) => {
-      const object = canvas.findTarget(event.e);
-
-      if (event.button === 3) {
-        let selection = [];
-
-        if (object.type === 'BLOCK') {
-          selection.push(object.objectIndex);
-        }
-
-        if (object.type === 'activeSelection') {
-          selection = object._objects.map((o) => o.objectIndex);
-        }
-
-        if (selection.length > 0) {
-          this.fc.setActiveObject(object);
-          this.fc.requestRenderAll();
-          this.showContextMenu(event, selection);
-        }
-      }
-    });
-
-    this.fc.on('selection:created', () => {
-      if (this.fc.getActiveObject()) {
-        this.fc.getActiveObject().lockMovementY = true;
-        this.fc.getActiveObject().lockMovementX = true;
-      }
-    });
-
-    this.fc.on('selection:updated', () => {
-      if (this.fc.getActiveObject()) {
-        this.fc.getActiveObject().lockMovementY = true;
-        this.fc.getActiveObject().lockMovementX = true;
-      }
-    });
-
-    this.fc.add(
-      ...this.renderChip(
-        canvasWidth,
-        canvasHeight,
-        numRows,
-        numCols,
-        blockSizeX,
-        blockSizeY,
-        spacing,
-        offset,
-        rowLabels,
-        colLabels,
-      ),
-    );
-
-    this.fc.requestRenderAll();
-
-    this.detailCanvas.add(
-      ...this.renderChip(
-        canvasWidth,
-        canvasHeight,
-        numTargetsX,
-        numTargetsX,
-        canvasWidth / numTargetsX - (spacing / numTargetsX) * 4,
-        canvasHeight / numTargetsY - (spacing / numTargetsY) * 4,
-        spacing / numTargetsX,
-        offset,
-      ),
-    );
-    this.detailCanvas.renderAll();
-  }
-
-  initFoilCanvas() {
-    const freeFormCanvas = new fabric.Canvas('chip-free-form-canvas', {
-      width: 500,
-      height: 500,
-      backgroundColor: '#CCC',
-      preserveObjectStacking: true,
-      altSelectionKey: 'ctrlKey',
-      selectionKey: 'ctrlKey',
-      fireRightClick: true,
-      stopContextMenu: true,
-      renderOnAddRemove: false,
-    });
-
-    this.freeFormCanvas = freeFormCanvas;
-
-    this.freeFormCanvas.on('mouse:down', (event) => {
-      const pointer = this.freeFormCanvas.getPointer(event.e);
-
-      if (!event.e.altKey) {
-        return;
-      }
-      this.freeFormCanvas.discardActiveObject();
-
-      this.isDown = true;
-
-      this.rect = new fabric.Rect({
-        left: pointer.x,
-        top: pointer.y,
-        originX: 'left',
-        originY: 'top',
-        width: 0,
-        height: 0,
-        angle: 0,
-        fill: 'rgba(255,0,0,0.5)',
-        transparentCorners: false,
-      });
-
-      this.freeFormCanvas.add(this.rect);
-      this.freeFormCanvas.setActiveObject(this.rect);
-      this.freeFormCanvas.renderAll();
-    });
-
-    this.freeFormCanvas.on('mouse:move', (event) => {
-      if (!this.isDown && !event.e.altKey) {
-        return;
-      }
-
-      const mouse = this.freeFormCanvas.getPointer(event);
-      const rect = this.freeFormCanvas.getActiveObject();
-
-      const w = Math.abs(mouse.x - rect.left);
-      const h = Math.abs(mouse.y - rect.top);
-
-      if (!w || !h) {
-        return;
-      }
-
-      rect.set('width', w).set('height', h);
-
-      this.freeFormCanvas.renderAll();
-    });
-
-    this.freeFormCanvas.on('mouse:up', () => {
-      if (this.isDown) {
-        this.isDown = false;
-        this.props.onAddGrid(_GridData(this.freeFormCanvas.getActiveObject()));
-        this.freeFormCanvas.discardActiveObject();
-        this.freeFormCanvas.renderAll();
-      }
-    });
-
-    this.props.gridList.forEach((gridData) => {
-      this.freeFormCanvas.add(
-        new fabric.Rect({
-          left: gridData.screenCoord[1],
-          top: gridData.screenCoord[0],
-          originX: 'left',
-          originY: 'top',
-          width: gridData.width,
-          height: gridData.height,
-          angle: 0,
-          fill: 'rgba(255,0,0,0.5)',
-          transparentCorners: false,
-        }),
-      );
-    });
-
-    this.freeFormCanvas.renderAll();
-  }
-
-  // eslint-disable-next-line react/no-unused-class-component-methods
-  renderChipInterface() {
-    return [
-      <div className="chip-canvas-container">
-        <canvas id="chip-canvas" ref={this.canvasRef} />
-        <ChipContextMenu {...this.props} />
-      </div>,
-      <div className="chip-detial-canvas-container">
-        <canvas id="chip-detail-canvas" ref={this.detailCanvasRef} />
-      </div>,
-    ];
-  }
-
-  render() {
-    const currentChipLayout =
-      this.props.chipLayoutList[this.props.currentLayoutName];
-    const holderType = currentChipLayout.holder_type;
-
-    const chipVisible = holderType === 'KNOWN_GEOMETRY' ? '' : 'd-none';
-    const foilVisible = holderType === 'FREE_GEOMETRY' ? '' : 'd-none';
-
-    return (
-      <div className="chip-container">
-        <Row>
-          <Col>
-            <div className={chipVisible}>
-              <div className="chip-canvas-container">
-                <canvas id="chip-canvas" ref={this.canvasRef} />
-                <ChipContextMenu {...this.props} />
-              </div>
-              <div className="chip-detial-canvas-container">
-                <canvas id="chip-detail-canvas" ref={this.detailCanvasRef} />
-              </div>
-            </div>
-            <div className={foilVisible}>
-              <div className="chip-free-form-canvas-container">
-                <canvas
-                  id="chip-free-form-canvas"
-                  ref={this.freeFormCanvasRef}
-                />
-              </div>
-            </div>
-          </Col>
-          <Col>
-            <Card>
-              <Card.Body>
-                <div>
-                  <h5>Current position:</h5>
-                  <Row>
-                    <Col className="col-sm-auto pe-0">
-                      <MotorInput role="sample_vertical" />
-                    </Col>
-                    <Col className="col-sm-auto pe-0">
-                      <MotorInput role="sample_horizontal" />
-                    </Col>
-                  </Row>
-                </div>
-                <div />
-              </Card.Body>
-            </Card>
-            <Card>
-              <Card.Body>
-                <div>
-                  <Row>
-                    <Form>
-                      <Form.Group as={Row} className="gx-4">
-                        <Form.Label column className="col-sm-auto pe-0">
-                          <h5>Current chip layout:</h5>
-                        </Form.Label>
-                        <Col xs={6}>
-                          <Form.Select
-                            onChange={(event) =>
-                              this.handleSubmit('set_layout', event)
-                            }
-                            value={this.state.currentLayoutName}
-                          >
-                            {this.props.availableChipLayoutList.map((item) => (
+  return (
+    <Container className="chip-container">
+      <Row>
+        <Col xs={12}>
+          <Card>
+            <Card.Body>
+              <div>
+                <Row>
+                  <Form>
+                    <Form.Group as={Row}>
+                      <Form.Label column className="col-sm-auto pe-0">
+                        <h5>Chip layout:</h5>
+                      </Form.Label>
+                      <Col className="col-sm-auto pe-0">
+                        <Form.Select
+                          onChange={(event) =>
+                            handleSubmit('set_layout', event)
+                          }
+                          value={chipState.currentLayoutName}
+                        >
+                          {Object.keys(headConfiguration.available).map(
+                            (item) => (
                               <option key={item} value={item}>
                                 {item}
                               </option>
-                            ))}
-                          </Form.Select>
-                        </Col>
-                      </Form.Group>
-                    </Form>
-                  </Row>
-                </div>
-                <div>
-                  <h5>Top left:</h5>
-                  <Form>
-                    <Form.Group as={Row} className="gx-4">
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>X:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_left_x', event)
-                          }
-                          value={this.state.top_left_x}
-                          id="top_left_x"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Y:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_left_y', event)
-                          }
-                          value={this.state.top_left_y}
-                          id="top_left_y"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Z:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_left_z', event)
-                          }
-                          value={this.state.top_left_y}
-                          id="top_left_z"
-                        />
-                      </Col>
-                      <Col className="d-flex  justify-content-end">
-                        <Button
-                          onClick={(e) => this.handleSubmit('top_left', e)}
-                        >
-                          Go to
-                        </Button>
+                            ),
+                          )}
+                        </Form.Select>
                       </Col>
                     </Form.Group>
                   </Form>
+                </Row>
+              </div>
+              <div className={chipVisible}>
+                <div className={styles.chipCanvasContainer}>
+                  <canvas
+                    aria-label="chip-canvas"
+                    id="chip-canvas"
+                    ref={canvasRef}
+                  />
+                  <ChipContextMenu onAddTask={handleAddTask} />
                 </div>
-                <div>
-                  <h5>Top right:</h5>
-                  <Form>
-                    <Form.Group as={Row} className="mb-3 gx-4">
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>X:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_right_x', event)
-                          }
-                          value={this.state.top_right_x}
-                          id="top_right_x"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Y:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_right_y', event)
-                          }
-                          value={this.state.top_right_y}
-                          id="top_right_y"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Z:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('top_right_z', event)
-                          }
-                          value={this.state.top_right_y}
-                          id="top_right_z"
-                        />
-                      </Col>
-                      <Col className="d-flex justify-content-end">
-                        <Button
-                          onClick={(e) => this.handleSubmit('top_right', e)}
-                        >
-                          Go to
-                        </Button>
-                      </Col>
-                    </Form.Group>
-                  </Form>
+                <div className={styles.chipCanvasContainer}>
+                  <canvas
+                    aria-label="chip-details-canvas"
+                    id="chip-detail-canvas"
+                    ref={detailCanvasRef}
+                  />
                 </div>
-                <div>
-                  <h5>Bottom left:</h5>
-                  <Form>
-                    <Form.Group as={Row} className="mb-3 gx-4">
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>X:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('bottom_left_x', event)
-                          }
-                          value={this.state.top_right_x}
-                          id="bottom_left_x"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Y:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('bottom_left_y', event)
-                          }
-                          value={this.state.top_right_y}
-                          id="bottom_left_y"
-                        />
-                      </Col>
-                      <Form.Label column className="col-sm-auto pe-0">
-                        <strong>Z:</strong>
-                      </Form.Label>
-                      <Col xs={2}>
-                        <Form.Control
-                          onChange={(event) =>
-                            this.handleInputValueChange('bottom_left_z', event)
-                          }
-                          value={this.state.top_right_y}
-                          id="bottom_left_z"
-                        />
-                      </Col>
-                      <Col className="d-flex justify-content-end">
-                        <Button
-                          onClick={(e) => this.handleSubmit('bottom_left', e)}
-                        >
-                          Go to
-                        </Button>
-                      </Col>
-                    </Form.Group>
-                  </Form>
+              </div>
+              <div className={foilVisible}>
+                <div className="chip-free-form-canvas-container">
+                  <canvas
+                    aria-label="chip-free-form-canvas"
+                    id="chip-free-form-canvas"
+                    ref={freeFormCanvasRef}
+                  />
                 </div>
-              </Card.Body>
-            </Card>
-          </Col>
-        </Row>
-      </div>
-    );
-  }
+              </div>
+              <Row style={{ paddingTop: 10 }}>
+                <h5>Move to:</h5>
+                <Col className="col-sm-auto pe-0">
+                  {['top_left', 'top_right', 'bottom_left', 'bottom_right'].map(
+                    (name) => (
+                      <Button
+                        variant="outline-secondary"
+                        style={{
+                          textTransform: 'capitalize',
+                          marginRight: 10,
+                        }}
+                        onClick={(e) => handleSubmit('move_to', e, name)}
+                      >
+                        {name.replace('_', ' ')}
+                      </Button>
+                    ),
+                  )}
+                </Col>
+              </Row>
+              <Row style={{ paddingTop: 10 }}>
+                <h5>Current position:</h5>
+                <Col className="col-sm-auto pe-0">
+                  <MotorInput role="sample_horizontal" />
+                </Col>
+                <Col className="col-sm-auto pe-0">
+                  <MotorInput role="sample_vertical" />
+                </Col>
+
+                <Col className="col-sm-auto pe-0">
+                  <MotorInput role="focus" />
+                </Col>
+              </Row>
+            </Card.Body>
+          </Card>
+        </Col>
+      </Row>
+      <Row>
+        <Col xs={12}>
+          <Card>
+            <Card.Body>
+              <Row>
+                <h5>Chip calibration:</h5>
+              </Row>
+              <Row>
+                <Col className="col-sm-auto pe-0">
+                  <Button
+                    style={{ 'margin-right': 10 }}
+                    onClick={(e) => handleSubmit('ir_auto_focus', e)}
+                  >
+                    IR Auto focus
+                  </Button>
+                </Col>
+              </Row>
+              <Row style={{ 'padding-top': 10 }}>
+                <h5>Calibrated positions:</h5>
+                <Col className="col-sm-auto pe-0">
+                  {['top_left', 'top_right', 'bottom_left', 'bottom_right'].map(
+                    (name) => (
+                      <Button
+                        variant={getButtonVariant(name)}
+                        style={{
+                          'text-transform': 'capitalize',
+                          'margin-right': 10,
+                        }}
+                        onClick={(e) => handleSubmit(name, e)}
+                      >
+                        {name.replace('_', ' ')}
+                      </Button>
+                    ),
+                  )}
+                </Col>
+              </Row>
+              <Row style={{ 'padding-top': 20 }}>
+                <Col className="col-sm-auto pe-0">
+                  <h5>Calibrated {calibratedCount} out of 4</h5>
+                </Col>
+              </Row>
+              <Row style={{ 'padding-top': 10 }}>
+                <Col className="col-sm-auto pe-0">
+                  <Button onClick={(e) => handleSubmit('save', e)}>
+                    Save position
+                  </Button>
+                </Col>
+                <Col className="col-sm-auto pe-0">
+                  <Button onClick={(e) => handleSubmit('clear', e)}>
+                    Clear
+                  </Button>
+                </Col>
+                <Col className="col-sm-auto pe-0">
+                  <Button onClick={(e) => handleSubmit('clear_all', e)}>
+                    Clear all
+                  </Button>
+                </Col>
+                <Col className="col-sm-auto pe-0">
+                  <Button
+                    variant={
+                      calibratedCount >= 3 ? 'success' : 'outline-secondary'
+                    }
+                    onClick={(e) => handleSubmit('apply', e)}
+                  >
+                    Apply calibration
+                  </Button>
+                </Col>
+              </Row>
+            </Card.Body>
+          </Card>
+        </Col>
+      </Row>
+    </Container>
+  );
 }

@@ -43,7 +43,7 @@ objects:
   # - harvester: harvester.xml
   # - harvester_maintenance: harvester_maintenance.xml
 
-  - diffractometer: minidiff.yaml
+  - diffractometer: diffractometer_mockup.yaml
   - lims: lims.yaml
   - sample_view: sample_view.yaml
   - queue_manager: queue_manager.yaml
@@ -68,7 +68,7 @@ objects:
 configuration:
   advanced_methods:
     - MeshScan
-    - XrayCentering
+    - XrayCentring
 
   tunable_wavelength: true
   disable_num_passes: true
@@ -89,7 +89,7 @@ configuration:
       osc_range: 0.1
       num_passes: 1
       first_image: 1
-      overlap: 0
+      offset: 0
       num_images: 1
       detector_mode: 1  # Remove as not in practice used ?
       inverse_beam: false
@@ -108,7 +108,7 @@ configuration:
       # Defaults for characterisation. Missing values are taken from default
       exp_time: 0.05  # exposure time
       osc_range: 1
-      overlap: -89
+      offset: 89
       num_images: 4
       shutterless: false
       detector_mode_list: ["0", "C18", "C2"]
@@ -151,9 +151,9 @@ configuration:
     gphlworkflow: true
     test_collection: true
 
-    undulators:
-      - type: PPU35C_GAP
-        device_uri: //orion:10000/id/id/30
+  undulators:
+    - type: PPU35C_GAP
+      device_uri: //orion:10000/id/id/30
 
-      - type: PPU35D_GAP
-        device_uri: //orion:10000/id/id/30
+    - type: PPU35D_GAP
+      device_uri: //orion:10000/id/id/30

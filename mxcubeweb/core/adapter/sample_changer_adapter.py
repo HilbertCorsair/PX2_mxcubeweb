@@ -55,7 +55,7 @@ class SampleChangerAdapter(AdapterBase):
         sc.connect("stateChanged", self._sc_state_changed)
         sc.connect("isCollisionSafe", self._is_collision_safe)
         sc.connect("loadedSampleChanged", self._loaded_sample_changed)
-        sc.connect("contentsUpdated", self._sc_contents_update)
+        sc.connect("infoChanged", self._sample_state_update)
 
         if HWR.beamline.sample_changer_maintenance is not None:
             HWR.beamline.sample_changer_maintenance.connect(
@@ -129,8 +129,19 @@ class SampleChangerAdapter(AdapterBase):
 
         self.app.server.emit("sc", msg, namespace="/hwr")
 
-    def _sc_contents_update(self):
-        self.app.server.emit("sc_contents_update", {}, namespace="/hwr")
+    def _sample_state_update(self, sample=None):
+        if sample:
+            sample_data = {
+                "sampleID": sample.get_address(),
+                "location": sample.get_address(),
+                "state": sample.state,
+            }
+
+            self.app.server.emit(
+                "sc_sample_state_update",
+                {"sample": sample_data},
+                namespace="/hwr",
+            )
 
     def _sc_maintenance_update(self, *args):
         if len(args) == 3:
@@ -162,6 +173,9 @@ class SampleChangerAdapter(AdapterBase):
         )
 
     def _mount_sample(self, sample: SampleInputModel):
+        # Clear sample view from shapes beore mounting the new sample, to avoid
+        # unnecessary updates to shapes while the sample is being un-mounted.
+        HWR.beamline.sample_view.clear_all()
         sc = HWR.beamline.sample_changer
         res = False
 
@@ -191,20 +205,17 @@ class SampleChangerAdapter(AdapterBase):
                     res
                     and HWR.beamline.queue_manager.centring_method
                     == queue_entry.CENTRING_METHOD.LOOP
-                    and not HWR.beamline.diffractometer.in_plate_mode()
+                    and not HWR.beamline.diffractometer.in_plate_mode
                     and not self.app.harvester.mount_from_harvester()
                 ):
-                    HWR.beamline.diffractometer.reject_centring()
+                    HWR.beamline.sample_view.reject_centring()
                     msg = "Starting autoloop centring ..."
                     logging.getLogger("MX3.HWR").info(msg)
-                    HWR.beamline.diffractometer.start_centring_method(
-                        HWR.beamline.diffractometer.C3D_MODE
-                    )
-                elif HWR.beamline.diffractometer.in_plate_mode():
+                    HWR.beamline.sample_view.start_auto_centring()
+                elif HWR.beamline.diffractometer.in_plate_mode:
                     msg = "Starting autoloop Focusing ..."
                     logging.getLogger("MX3.HWR").info(msg)
                     sc.move_to_crystal_position(None)
-
             else:
                 msg = f"Mounting sample: {sample.sample_name}"
                 logging.getLogger("user_level_log").info(msg)
@@ -216,23 +227,15 @@ class SampleChangerAdapter(AdapterBase):
             logging.getLogger("MX3.HWR").exception("[SC] sample could not be mounted")
             raise RuntimeError(str(ex)) from ex
         else:
-            # Clean up if the new sample was mounted or the current sample was
-            # unmounted and the new one, for some reason, failed to mount
-            if res or (not res and not sc.get_loaded_sample()):
-                HWR.beamline.sample_view.clear_all()
-
+            if sid and current_queue.get(sid, False):
                 # We remove the current sample from the queue, if we are moving
                 # from one sample to another and the current sample is in the queue
 
-                if sid and current_queue.get(sid, False):
-                    node_id = current_queue[sid]["queueID"]
-                    self.app.queue.set_enabled_entry(node_id, False)  # noqa: FBT003
-                    self.app.queue.queue_toggle_sample(
-                        self.app.queue.get_entry(node_id)[1]
-                    )
+                node_id = current_queue[sid]["queueID"]
+                self.app.queue.enable_entry(node_id, False)  # noqa: FBT003
+                self.app.queue.queue_toggle_sample(self.app.queue.get_entry(node_id)[1])
         finally:
             self._sc_load_ready(sample.location)
-
         return res
 
     def _unmount_sample(self, location):
@@ -258,9 +261,7 @@ class SampleChangerAdapter(AdapterBase):
     def get_value(self) -> dict:
         if HWR.beamline.sample_changer_maintenance is not None:
             global_state, cmdstate, msg = self.get_global_state()
-
             cmds = HWR.beamline.sample_changer_maintenance.get_cmd_info()
-
         else:
             global_state = {}
             cmdstate = "SC maintenance controller not defined"
@@ -269,7 +270,6 @@ class SampleChangerAdapter(AdapterBase):
 
         contents = self._ho.get_contents_as_dict()
         address, barcode = self.get_loaded_sample()
-
         loaded_sample = {"address": address, "barcode": barcode}
 
         try:
@@ -288,17 +288,17 @@ class SampleChangerAdapter(AdapterBase):
             },
             "cmds": {"cmds": cmds},
             "msg": msg,
-            "plate_mode": HWR.beamline.diffractometer.in_plate_mode(),
+            "plate_mode": HWR.beamline.diffractometer.in_plate_mode,
         }
 
     def state(self):
         return "READY" if self._ho.is_ready() else "BUSY"
 
     def loaded_sample(self) -> dict:
+        address, barcode = "", ""
+
         if self._ho.has_loaded_sample():
-            address, barcode = self._ho.get_loaded_sample()
-        else:
-            address, barcode = "", ""
+            address, barcode = self.get_loaded_sample()
 
         return {"address": address, "barcode": barcode}
 

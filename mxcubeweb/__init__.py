@@ -17,7 +17,10 @@ from mxcubecore import HardwareRepository as HWR  # noqa: E402
 
 from mxcubeweb.app import MXCUBEApplication as mxcube  # noqa: E402
 from mxcubeweb.config import Config  # noqa: E402
-from mxcubeweb.server import Server as server  # noqa: E402
+from mxcubeweb.core.models.configmodels import RuntimeOptions  # noqa: E402
+
+from mxcubeweb.core.server.server import create_server  # noqa: E402
+from mxcubeweb.core.server.routes import register_routes  # noqa: E402
 
 sys.modules["Qub"] = mock.Mock()
 sys.modules["Qub.CTools"] = mock.Mock()
@@ -25,8 +28,7 @@ sys.modules["Qub.CTools"] = mock.Mock()
 
 def parse_args(argv):
     # by default load the 'demo' mocked beamline
-    hwr_directory = "/nfs/ruche/share-dev/px2dev/MXCuBE/WebApp/config" #str(Path(Path(__file__).parents[1], "demo"))
-
+    hwr_directory = str(Path(Path(__file__).parents[1], "demo"))
 
     opt_parser = argparse.ArgumentParser(
         description="mxcube-web Backend server command line utility."
@@ -81,6 +83,7 @@ def parse_args(argv):
             "queue_logger",
             "ui_logger",
             "csp_logger",
+            "server_access_logger",
         ],
     )
 
@@ -94,19 +97,21 @@ def parse_args(argv):
     )
 
     opt_parser.add_argument(
-        "-t",
-        "--ra-timeout",
-        action="store_true",
-        dest="ra_timeout",
-        help="Timeout gives control",
-        default=False,
-    )
-
-    opt_parser.add_argument(
         "--export-yaml-config",
         dest="yaml_export_directory",
         type=Path,
         help="write YAML configuration to specified path",
+    )
+
+    opt_parser.add_argument(
+        "--config-validation",
+        dest="config_validation",
+        choices=["lax", "strict"],
+        default="lax",
+        help=(
+            "Handling of undeclared properties in hardware object configuration:"
+            " 'lax' logs a warning, 'strict' gives an error (default: lax)"
+        ),
     )
 
     # If `argv` is `None`, then `argparse.ArgumentParser.parse_args`
@@ -115,7 +120,8 @@ def parse_args(argv):
 
 
 def build_server_and_config(test=False, argv=None):
-    cmdline_options = parse_args(argv)
+    args = parse_args(argv)
+    runtime_options = RuntimeOptions(**vars(args))
 
     try:
         # This refactoring (with other bits) allows you to pass a 'path1:path2' lookup path
@@ -123,7 +129,9 @@ def build_server_and_config(test=False, argv=None):
         # without continuously editing the main config files.
         # Note that the machinery was all there in the core already. rhfogh.
         HWR.init_hardware_repository(
-            cmdline_options.hwr_directory, cmdline_options.yaml_export_directory
+            runtime_options.hwr_directory,
+            runtime_options.yaml_export_directory,
+            config_validation=runtime_options.config_validation,
         )
         config_path = HWR.get_hardware_repository().find_in_repository("mxcube-web")
 
@@ -144,18 +152,18 @@ def build_server_and_config(test=False, argv=None):
             if test_db.exists():
                 test_db.unlink()
 
-        server.init(cmdline_options, cfg)
+        server = create_server(cfg, runtime_options)
+
         mxcube.init(
             server,
-            cmdline_options.allow_remote,
-            cmdline_options.ra_timeout,
-            cmdline_options.log_file,
-            cmdline_options.log_level,
-            cmdline_options.enabled_logger_list,
+            runtime_options.allow_remote,
+            runtime_options.log_file,
+            runtime_options.log_level,
+            runtime_options.enabled_logger_list,
             cfg,
         )
 
-        server.register_routes(mxcube)
+        register_routes(server, mxcube, cfg)
     except Exception:
         traceback.print_exc()
         raise
@@ -166,7 +174,11 @@ def build_server_and_config(test=False, argv=None):
 def main():
     server, cfg = build_server_and_config()
     if server and cfg:
-        server.run(cfg)
+        try:
+            server.run(cfg)
+        finally:
+            server.close()
+
         return 0
     return 1
 

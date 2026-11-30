@@ -1,7 +1,5 @@
 /* eslint-disable react/destructuring-assignment */
-/* eslint-disable jsx-a11y/control-has-associated-label */
-import 'fabric';
-
+import { ActiveSelection, Canvas, Group, Point } from 'fabric';
 import React from 'react';
 import { Dropdown } from 'react-bootstrap';
 import { connect } from 'react-redux';
@@ -11,24 +9,26 @@ import { setAttribute } from '../../actions/beamline.js';
 import { displayImage } from '../../actions/general.js';
 import {
   abortCentring,
-  addDistancePoint,
   addShape,
   deleteShape,
   moveToBeam,
   recordCentringClick,
   rotateToShape,
-  selectCamera,
-  setImageRatio,
-  setOverlay,
-  showContextMenu,
   toggleDrawGrid,
   updateShapes,
 } from '../../actions/sampleview.js';
-import { HW_STATE, QUEUE_RUNNING } from '../../constants';
+import { HW_STATE, QUEUE_RUNNING } from '../../constants.js';
+import { showShapeMenu } from '../../reducers/contextMenu.js';
+import {
+  addDistancePoint,
+  selectCamera,
+  setImageRatio,
+} from '../../reducers/sampleview.js';
+import { selectSelectedShapeIds, setOverlay } from '../../reducers/shapes.js';
 import SampleControls from '../SampleControls/SampleControls';
 import DrawGridPlugin from './DrawGridPlugin';
+import { GridGroup } from './FabricObjects/gridGroup.js';
 import GridForm from './GridForm';
-import { JSMpeg } from './jsmpeg.min.js';
 import styles from './SampleImage.module.css';
 import {
   makeCentringHorizontalLine,
@@ -38,10 +38,13 @@ import {
   makePoints,
   makeTwoDPoints,
 } from './shapes';
+import VideoPlayer from './VideoPlayer';
 
-const { fabric } = globalThis;
-fabric.Group.prototype.hasControls = false;
-fabric.Group.prototype.hasBorders = false;
+Group.ownDefaults = {
+  ...Group.ownDefaults,
+  hasControls: false,
+  hasBorders: false,
+};
 
 // Plain mouse-wheel rotation on the OAV camera (no modifier key), asymmetric by design.
 // At PX2, counter-clockwise on screen = decreasing omega.
@@ -68,8 +71,6 @@ class SampleImage extends React.Component {
     this.configureGrid = this.configureGrid.bind(this);
     this.updateGridResults = this.updateGridResults.bind(this);
     this.selectedGrid = this.selectedGrid.bind(this);
-    this.initJSMpeg = this.initJSMpeg.bind(this);
-    this.centringMessage = this.centringMessage.bind(this);
     this.selectShape = this.selectShape.bind(this);
     this.deSelectShape = this.deSelectShape.bind(this);
     this.clearSelection = this.clearSelection.bind(this);
@@ -80,17 +81,19 @@ class SampleImage extends React.Component {
     this.drawGridPlugin = new DrawGridPlugin();
     this.drawGridPlugin.setGridResultFormat(props.meshResultFormat);
     this._keyPressed = null;
-    this.player = null;
     this.removeShapes = this.removeShapes.bind(this);
+    this.resizeGrid = this.resizeGrid.bind(this);
+    this.submitResizeGrid = this.submitResizeGrid.bind(this);
   }
 
   componentDidMount() {
     // Create fabric and set image background to sample
-    this.canvas = new fabric.Canvas('canvas', {
+    this.canvas = new Canvas('canvas', {
       defaultCursor: 'crosshair',
       altSelectionKey: 'altKey',
       selectionKey: 'ctrlKey',
       preserveObjectStacking: true,
+      stopContextMenu: false,
     });
 
     this.drawGridPlugin.canvas = this.canvas;
@@ -104,7 +107,7 @@ class SampleImage extends React.Component {
     this.canvas.on('selection:cleared', this.clearSelectionEvent);
     this.canvas.on('selection:updated', this.selectShapeEvent);
 
-    // Bind rigth click to function manually with javascript
+    // Bind right click to function manually with javascript
     const imageOverlay = document.querySelector('#insideWrapper');
     imageOverlay.addEventListener('contextmenu', this.rightClick, false);
     // Bind mouse scroll up/down to function manually with javascript
@@ -119,24 +122,13 @@ class SampleImage extends React.Component {
     document.addEventListener('keydown', this.keyDown, false);
     document.addEventListener('keyup', this.keyUp, false);
 
-    globalThis.initJSMpeg = this.initJSMpeg;
-    this.initJSMpeg();
     this.renderSampleView();
   }
 
   componentDidUpdate(prevProps) {
-    const { imageRatio, width } = this.props; // #NOSONAR
+    const { imageRatio, width } = this.props;
     if (imageRatio !== prevProps.imageRatio || width !== prevProps.width) {
-      // #NOSONAR
       this.setImageRatio();
-    }
-    // Initialize JSMpeg for decoding the MPEG1 stream. Re-init when the format
-    // becomes MPEG1 or when the stream URL changes (e.g. switching camera).
-    if (
-      prevProps.videoFormat !== 'MPEG1' ||
-      prevProps.videoURL !== this.props.videoURL
-    ) {
-      this.initJSMpeg();
     }
 
     this.renderSampleView();
@@ -145,15 +137,6 @@ class SampleImage extends React.Component {
   componentWillUnmount() {
     if (this.canvas) {
       this.canvas.dispose();
-    }
-
-    if (this.player) {
-      try {
-        this.player.destroy();
-        this.player = null;
-      } catch {
-        this.player = null;
-      }
     }
 
     this.canvas.off('mouse:down', this.leftClick);
@@ -171,8 +154,6 @@ class SampleImage extends React.Component {
     imageOverlay.removeEventListener('contextmenu', this.rightClick);
     imageOverlay.removeEventListener('wheel', this.wheel);
     imageOverlay.removeEventListener('dblclick', this.goToBeam);
-
-    globalThis.initJSMpeg = null;
   }
 
   onMouseMove(options) {
@@ -203,7 +184,7 @@ class SampleImage extends React.Component {
       this.canvas.add(this.centringHorizontalLine);
     }
 
-    if (options.e.buttons > 0 && this.drawGridPlugin.drawing) {
+    if (options.e.buttons === 1 && this.drawGridPlugin.drawing) {
       this.drawGridPlugin.update(
         this.canvas,
         options.e.layerX,
@@ -212,6 +193,15 @@ class SampleImage extends React.Component {
     }
 
     this.drawGridPlugin.onCellMouseOver(options, this.canvas);
+  }
+
+  resizeGrid(rows, cols) {
+    const gridData = this.selectedGrid();
+    this.drawGridPlugin.resize(this.canvas, gridData, rows, cols);
+  }
+
+  submitResizeGrid() {
+    this.props.updateShapes([this.drawGridPlugin.currentGridData()]);
   }
 
   onMouseUp() {
@@ -289,17 +279,7 @@ class SampleImage extends React.Component {
   }
 
   getGridOverlayOpacity() {
-    let overlay = 1;
-    if (this.selectedGrid() !== null) {
-      const gridData = this.selectedGrid();
-      if (gridData) {
-        overlay = gridData.overlayLevel;
-      }
-    } else if (this.selectedGrid() === null && this.props.drawGrid) {
-      overlay = 1;
-    }
-
-    return overlay;
+    return this.drawGridPlugin.overlayLevel;
   }
 
   selectedGrid() {
@@ -386,22 +366,40 @@ class SampleImage extends React.Component {
     this.canvas.clear();
 
     // Set size of the Image from
-    document.querySelector('#sample-img').style.height = `${h}px`;
-    document.querySelector('#sample-img').style.width = `${w}px`;
     document.querySelector('#insideWrapper').style.height = `${h}px`;
+  }
+
+  getShapeType(obj) {
+    if (this.props.points[obj.id]) {
+      return this.props.points[obj.id].state;
+    }
+
+    if (this.props.twoDPoints[obj.id]) {
+      return this.props.twoDPoints[obj.id].state;
+    }
+
+    if (this.props.lines[obj.id]) {
+      return 'LINE';
+    }
+
+    if (this.props.grids[obj.id]) {
+      return 'GridGroupSaved';
+    }
+
+    return 'UNKNOWN';
   }
 
   rightClick(e) {
     e.preventDefault();
 
     const group = this.canvas.getActiveObject();
-    const clickPoint = new fabric.Point(e.offsetX, e.offsetY);
+    const clickPoint = new Point(e.offsetX, e.offsetY);
     let ctxMenuObj;
     let objectFound = false;
     // Existing selection clicked
     if (
       group &&
-      group.type === 'activeSelection' &&
+      group instanceof ActiveSelection &&
       group.containsPoint(clickPoint)
     ) {
       const shapes = group.getObjects();
@@ -452,8 +450,8 @@ class SampleImage extends React.Component {
           this.props.points[threeDpointList[0]].state === 'TMP'
         ) {
           ctxMenuObj = { type: 'TMP', id: threeDpointList[0] };
-        } else if (threeDpointList.length > 2) {
-          ctxMenuObj = { type: 'GROUP', id: threeDpointList };
+        } else if (threeDpointList.length > 2 || twoDPointList.length > 2) {
+          ctxMenuObj = { type: 'GROUP', id: this.props.selectedShapes };
         } else if (gridList.length === 1) {
           const gridData = this.drawGridPlugin.setPixelsPerMM(
             this.props.pixelsPerMm,
@@ -485,7 +483,10 @@ class SampleImage extends React.Component {
         ) {
           objectFound = true;
           this.selectShape([obj], e.ctrlKey);
-          ctxMenuObj = obj;
+          ctxMenuObj = {
+            type: this.getShapeType(obj),
+            id: obj.id,
+          };
         }
       });
       if (!objectFound) {
@@ -495,7 +496,7 @@ class SampleImage extends React.Component {
 
             this.selectShape([obj], e.ctrlKey);
 
-            if (obj.type === 'GridGroup') {
+            if (obj instanceof GridGroup) {
               let gridData = this.props.grids[obj.id];
               if (gridData) {
                 const cellCenter = this.drawGridPlugin.getClickedCell(
@@ -515,7 +516,10 @@ class SampleImage extends React.Component {
                 ctxMenuObj = { type: 'GridGroup', gridData, id: obj.id };
               }
             } else {
-              ctxMenuObj = obj;
+              ctxMenuObj = {
+                type: this.getShapeType(obj),
+                id: obj.id,
+              };
             }
           }
         });
@@ -527,17 +531,19 @@ class SampleImage extends React.Component {
     }
 
     const { imageRatio } = this.props;
-    this.props.showContextMenu(
-      true,
-      ctxMenuObj,
-      e.pageX,
-      e.pageY,
-      e.offsetX / imageRatio,
-      e.offsetY / imageRatio,
-    );
+    this.props.showShapeMenu({
+      shape: ctxMenuObj,
+      pageX: e.pageX,
+      pageY: e.pageY,
+      sampleViewX: e.offsetX / imageRatio,
+      sampleViewY: e.offsetY / imageRatio,
+    });
   }
 
   leftClick(option) {
+    if (option.e.buttons !== 1) {
+      return;
+    }
     this.canvas.selection = true; // Enable group selection
     let objectFound = false;
     this.drawGridPlugin.clearMouseOverGridLabel(this.canvas);
@@ -552,17 +558,17 @@ class SampleImage extends React.Component {
       );
     } else if (measureDistance) {
       this.canvas.selection = false; // Disable group selection
-      this.props.addDistancePoint(
-        option.e.layerX / imageRatio,
-        option.e.layerY / imageRatio,
-      );
+      this.props.addDistancePoint({
+        x: option.e.layerX / imageRatio,
+        y: option.e.layerY / imageRatio,
+      });
     } else if (drawGrid) {
       this.canvas.selection = false; // Disable group selection
       this.drawGridPlugin.startDrawing(option, this.canvas, imageRatio);
     } else if (option.target && !(option.e.shiftKey || option.e.ctrlKey)) {
-      if (option.target.type === 'activeSelection') {
+      if (option.target instanceof ActiveSelection) {
         const group = this.canvas.getActiveObject();
-        const clickPoint = new fabric.Point(option.e.offsetX, option.e.offsetY);
+        const clickPoint = new Point(option.e.offsetX, option.e.offsetY);
 
         group.getObjects().forEach((obj) => {
           if (!objectFound && obj.containsPoint(clickPoint) && obj.selectable) {
@@ -581,20 +587,20 @@ class SampleImage extends React.Component {
       const [cellIdxX, cellIdxY] = this.drawGridPlugin.getClickedCellIndex(
         shapeData,
         option.target,
-        option.pointer,
+        option.e,
       );
 
       const imgNum = this.drawGridPlugin.countCells(
         shapeData.cellCountFun,
-        cellIdxY,
         cellIdxX,
+        cellIdxY,
         shapeData.numRows,
         shapeData.numCols,
       );
 
       const { resultDataPath } = shapeData;
       if (resultDataPath !== undefined) {
-        this.props.displayImage(`${resultDataPath}&img_num=${imgNum}`);
+        this.props.displayImage(resultDataPath, imgNum);
       }
     }
   }
@@ -669,6 +675,13 @@ class SampleImage extends React.Component {
     }
   }
 
+  selectedCameraLabel() {
+    const cam = this.props.cameras.find(
+      (c) => c.name === this.props.selectedCamera,
+    );
+    return cam?.label ?? 'Camera';
+  }
+
   configureGrid() {
     const cellSizeX = this.props.beamSize.x * 1000;
     const cellSizeY = this.props.beamSize.y * 1000;
@@ -703,13 +716,16 @@ class SampleImage extends React.Component {
       const shape = s;
 
       if (shapeData && include) {
-        shape.active = !shapeData.selected;
-        shapeData.selected = !shapeData.selected;
-        updatedShapes.push(shapeData);
+        const selected = !shapeData.selected;
+        if (Object.isExtensible(shape)) {
+          shape.active = selected;
+        }
+        updatedShapes.push({ ...shapeData, selected });
       } else if (shapeData && !shapeData.selected) {
-        shape.active = true;
-        shapeData.selected = true;
-        updatedShapes.push(shapeData);
+        if (Object.isExtensible(shape)) {
+          shape.active = true;
+        }
+        updatedShapes.push({ ...shapeData, selected: true });
       }
     });
 
@@ -726,9 +742,10 @@ class SampleImage extends React.Component {
       const shape = s;
 
       if (shapeData && shapeData.selected && !include) {
-        shape.active = false;
-        shapeData.selected = false;
-        updatedShapes.push(shapeData);
+        if (Object.isExtensible(shape)) {
+          shape.active = false;
+        }
+        updatedShapes.push({ ...shapeData, selected: false });
       }
     });
 
@@ -758,17 +775,14 @@ class SampleImage extends React.Component {
 
     // Single selection if shapes are NOT to be included i.e control key is
     // NOT pressed
-    Object.values(this.props.shapes).forEach((s) => {
-      if (s.selected) {
-        const shapeData = this.props.shapes[s.id];
-        if (shapeData) {
-          shapeData.selected = false;
-          updatedShapes.push(shapeData);
-        }
+    Object.values(this.props.shapes).forEach((shapeData) => {
+      if (shapeData.selected) {
+        updatedShapes.push({ ...shapeData, selected: false });
       }
     });
 
     if (updatedShapes.length > 0) {
+      this.drawGridPlugin.reset();
       this.props.updateShapes(updatedShapes);
     }
   }
@@ -792,98 +806,18 @@ class SampleImage extends React.Component {
 
   toggleGridVisibility(id) {
     const grid = this.props.grids[id];
+    let state;
+    let user_state;
 
     if (grid.state === 'HIDDEN') {
-      grid.state = 'SAVED';
-      grid.user_state = 'SAVED';
+      state = 'SAVED';
+      user_state = 'SAVED';
     } else {
-      grid.state = 'HIDDEN';
-      grid.user_state = 'HIDDEN';
+      state = 'HIDDEN';
+      user_state = 'HIDDEN';
     }
 
-    this.props.updateShapes([grid]);
-  }
-
-  centringMessage() {
-    let result = null;
-
-    if (this.props.videoMessageOverlay.show) {
-      result = (
-        <div
-          dangerouslySetInnerHTML={{
-            __html: this.props.videoMessageOverlay.msg,
-          }}
-          key={this.props.clickCentringClicksLeft}
-          id="video-message-overlay"
-          className={styles.videoMessageOverlay}
-        />
-      );
-    }
-
-    return result;
-  }
-
-  selectedCameraLabel() {
-    const cam = this.props.cameras.find(
-      (c) => c.name === this.props.selectedCamera,
-    );
-    return cam ? cam.label : 'Camera';
-  }
-
-  createVideoPlayerContainer(format) {
-    let source = '/mxcube/api/v0.1/sampleview/camera/subscribe';
-
-    if (this.props.videoURL !== '') {
-      // argussight streams carry the stream name in the URL, so no separate
-      // hash is appended (videoHash empty). The legacy path appends the hash.
-      source = this.props.videoHash
-        ? `${this.props.videoURL}/${this.props.videoHash}`
-        : this.props.videoURL;
-    }
-
-    let result = (
-      <img
-        id="sample-img"
-        className={styles.sampleImg}
-        src={source}
-        alt="SampleView"
-      />
-    );
-
-    if (format === 'MPEG1') {
-      result = <canvas id="sample-img" className={styles.sampleImg} />;
-    }
-
-    return result;
-  }
-
-  initJSMpeg() {
-    if (this.props.videoFormat === 'MPEG1') {
-      const canvas = document.querySelector('#sample-img');
-
-      let source =
-        this.props.videoURL || `http://${document.location.hostname}:4042/`;
-
-      if (this.props.videoHash) {
-        source = `${source}/${this.props.videoHash}`;
-      }
-
-      if (this.player) {
-        this.player.stop();
-      }
-
-      if (canvas) {
-        this.player = new JSMpeg.Player(source, {
-          canvas,
-          decodeFirstFrame: false,
-          preserveDrawingBuffer: false,
-          protocols: [],
-        });
-        this.player.play();
-      }
-
-      canvas.src = source;
-    }
+    this.props.updateShapes([{ ...grid, state, user_state }]);
   }
 
   renderSampleView() {
@@ -957,7 +891,7 @@ class SampleImage extends React.Component {
       }
     });
 
-    // Grid beeing defined (being drawn)
+    // Grid being defined (being drawn)
     if (this.drawGridPlugin.shapeGroup) {
       fabricSelectables.push(this.drawGridPlugin.shapeGroup);
     }
@@ -983,7 +917,7 @@ class SampleImage extends React.Component {
       }
     });
 
-    const sel = new fabric.ActiveSelection(aShapes, {
+    const sel = new ActiveSelection(aShapes, {
       canvas: this.canvas,
       hasRotatingPoint: false,
       lockMovementX: true,
@@ -1019,44 +953,58 @@ class SampleImage extends React.Component {
               rotateTo={this.props.rotateToShape}
               selectGrid={this.selectShape}
               selectedGrids={this.props.selectedGrids.map((grid) => grid.id)}
+              resizeGrid={this.resizeGrid}
+              submitResizeGrid={this.submitResizeGrid}
             />
-            {this.createVideoPlayerContainer(this.props.videoFormat)}
-
-            {this.props.cameras && this.props.cameras.length > 1 && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '5px',
-                  left: '5px',
-                  zIndex: 100,
-                }}
-              >
-                <Dropdown
-                  onSelect={(name) => this.props.selectCamera(name)}
-                  id="camera-selector"
+            <div className={styles.videoCanvasWrapper}>
+              <VideoPlayer />
+              <canvas
+                id="canvas"
+                className={styles.coveringCanvas}
+                aria-label="Sample view"
+              />
+              {this.props.cameras.length > 1 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '5px',
+                    left: '5px',
+                    zIndex: 100,
+                  }}
                 >
-                  <Dropdown.Toggle size="sm" variant="outline-light">
-                    {this.selectedCameraLabel()}
-                  </Dropdown.Toggle>
-                  <Dropdown.Menu>
-                    {this.props.cameras.map((cam) => (
-                      <Dropdown.Item
-                        key={cam.name}
-                        eventKey={cam.name}
-                        active={cam.name === this.props.selectedCamera}
-                      >
-                        {cam.label}
-                      </Dropdown.Item>
-                    ))}
-                  </Dropdown.Menu>
-                </Dropdown>
-              </div>
-            )}
+                  <Dropdown
+                    onSelect={(name) => this.props.selectCamera(name)}
+                    id="camera-selector"
+                  >
+                    <Dropdown.Toggle size="sm" variant="outline-light">
+                      {this.selectedCameraLabel()}
+                    </Dropdown.Toggle>
+                    <Dropdown.Menu>
+                      {this.props.cameras.map((cam) => (
+                        <Dropdown.Item
+                          key={cam.name}
+                          eventKey={cam.name}
+                          active={cam.name === this.props.selectedCamera}
+                        >
+                          {cam.label}
+                        </Dropdown.Item>
+                      ))}
+                    </Dropdown.Menu>
+                  </Dropdown>
+                </div>
+              )}
+            </div>
 
             <SampleControls canvas={this.canvas} />
-            <div>{this.centringMessage()}</div>
-
-            <canvas id="canvas" className={styles.coveringCanvas} />
+            {this.props.videoMessageOverlay.show && (
+              <div
+                key={this.props.clickCentringClicksLeft}
+                id="video-message-overlay"
+                className={styles.videoMessageOverlay}
+              >
+                {this.props.videoMessageOverlay.msg}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1068,9 +1016,10 @@ function mapStateToProps(state) {
   return {
     uiproperties: state.uiproperties,
     hardwareObjects: state.beamline.hardwareObjects,
-    contextMenuVisible: state.contextMenu.show,
+    contextMenuVisible: state.contextMenu.type === 'Shape',
     shapes: state.shapes.shapes,
-    cellCounting: state.taskForm.defaultParameters.mesh.cell_counting,
+    cellCounting:
+      state.taskForm.defaultParameters.mesh.acq_parameters.cell_counting,
     busy: state.queue.queueStatus === QUEUE_RUNNING,
     meshResultFormat: state.general.meshResultFormat,
     imageRatio: state.sampleview.sourceScale * state.sampleview.imageRatio, // <=== IMPORTANT!
@@ -1082,15 +1031,12 @@ function mapStateToProps(state) {
     height: state.sampleview.height,
     sourceScale: state.sampleview.sourceScale,
     drawGrid: state.sampleview.drawGrid,
-    selectedShapes: state.sampleview.selectedShapes,
+    selectedShapes: selectSelectedShapeIds(state),
     pixelsPerMm: state.sampleview.pixelsPerMm,
     beamPosition: state.sampleview.beamPosition,
     beamShape: state.sampleview.beamShape,
     beamSize: state.sampleview.beamSize,
     videoMessageOverlay: state.sampleview.videoMessageOverlay,
-    videoURL: state.sampleview.videoURL,
-    videoHash: state.sampleview.videoHash,
-    videoFormat: state.sampleview.videoFormat,
     cameras: state.sampleview.cameras,
     selectedCamera: state.sampleview.selectedCamera,
     centringEnabled: state.sampleview.centringEnabled,
@@ -1103,7 +1049,7 @@ function mapDispatchToProps(dispatch) {
     displayImage: bindActionCreators(displayImage, dispatch),
     setImageRatio: bindActionCreators(setImageRatio, dispatch),
     setOverlay: bindActionCreators(setOverlay, dispatch),
-    showContextMenu: bindActionCreators(showContextMenu, dispatch),
+    showShapeMenu: bindActionCreators(showShapeMenu, dispatch),
     addDistancePoint: bindActionCreators(addDistancePoint, dispatch),
     toggleDrawGrid: bindActionCreators(toggleDrawGrid, dispatch),
     rotateToShape: bindActionCreators(rotateToShape, dispatch),

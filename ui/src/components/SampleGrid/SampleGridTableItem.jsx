@@ -11,10 +11,11 @@ import { BsCheck2Square, BsSquare } from 'react-icons/bs';
 import CopyToClipboard from '../../components/CopyToClipboard/CopyToClipboard';
 import { isCollected } from '../../constants';
 import containerStyles from '../../containers/SampleGridTableContainer.module.css';
+import { getSampleName } from '../../utils';
 import TooltipTrigger from '../TooltipTrigger';
 import styles from './SampleGridTableItem.module.css';
 import SampleInformation from './SampleInformation';
-import { getSampleName, sampleStateBackground } from './util';
+import { sampleStateBackground } from './util';
 
 export default function SampleGridTableItem({
   sampleData = {},
@@ -69,6 +70,8 @@ export default function SampleGridTableItem({
           <div>
             <OverlayTrigger
               placement="right"
+              trigger="click"
+              rootClose
               overlay={
                 <Popover id={sampleName}>
                   <Popover.Header className="d-flex">
@@ -107,12 +110,8 @@ export default function SampleGridTableItem({
                 ' (MOUNTED)'
               ) : (
                 <div className={styles.sampleStateBadge}>
-                  <Badge
-                    bg={sampleStateBackground(
-                      sampleData?.container_info?.state,
-                    )}
-                  >
-                    {sampleData?.container_info?.state?.replaceAll('_', ' ')}
+                  <Badge bg={sampleStateBackground(sampleData?.sc_state)}>
+                    {sampleData?.sc_state?.replaceAll('_', ' ')}
                   </Badge>
                 </div>
               )}

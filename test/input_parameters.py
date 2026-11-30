@@ -53,7 +53,7 @@ test_task = {
                 "num_passes": 1,
                 "osc_range": 1,
                 "osc_start": 90,
-                "overlap": 0,
+                "offset": 0,
                 "prefixTemplate": None,
                 "resolution": 3,
                 "shutterless": True,
@@ -98,7 +98,7 @@ test_edit_task = {
         "num_passes": 1,
         "osc_range": 1,
         "osc_start": 0,
-        "overlap": 0,
+        "offset": 0,
         "path": None,
         "prefix": "idtest0",
         "resolution": 3,
@@ -149,7 +149,7 @@ default_dc_params = {
         "num_triggers": 0,
         "osc_range": 0.1,
         "osc_total_range": 0.0,
-        "overlap": 0,
+        "offset": 0,
         "prefixTemplate": "{PREFIX}_{POSITION}",
         "shutterless": True,
         "skip_existing_images": False,
@@ -170,7 +170,11 @@ default_dc_params = {
     "queue_entry": "datacollection",
     "requires": [],
     "schema": {},
-    "ui_schema": {},
+    "ui_schema": "{}",
+    "template_fields": {
+        "prefix": ["{PREFIX}", "{POSITION}"],
+        "subdir": ["{ACRONYM}", "{NAME}", "{POSITION}"],
+    },
 }
 
 default_char_acq_params = {
@@ -220,7 +224,7 @@ default_char_acq_params = {
         "opt_sad": False,
         "osc_range": 1,
         "osc_total_range": 0.0,
-        "overlap": -89,
+        "offset": 89,
         "permitted_phi_end": 360,
         "permitted_phi_start": 0.0,
         "prefixTemplate": "{PREFIX}_{POSITION}",
@@ -253,7 +257,11 @@ default_char_acq_params = {
     "queue_entry": "characterisation",
     "requires": [],
     "schema": {},
-    "ui_schema": {},
+    "ui_schema": "{}",
+    "template_fields": {
+        "prefix": ["{PREFIX}", "{POSITION}"],
+        "subdir": ["{ACRONYM}", "{NAME}", "{POSITION}"],
+    },
 }
 
 default_mesh_params = {
@@ -285,7 +293,7 @@ default_mesh_params = {
         "num_triggers": 0,
         "osc_range": 0.1,
         "osc_total_range": 0.0,
-        "overlap": 0,
+        "offset": 0,
         "prefixTemplate": "{PREFIX}_{POSITION}",
         "shutterless": True,
         "skip_existing_images": False,
@@ -306,7 +314,11 @@ default_mesh_params = {
     "queue_entry": "mesh",
     "requires": [],
     "schema": {},
-    "ui_schema": {},
+    "ui_schema": "{}",
+    "template_fields": {
+        "prefix": ["{PREFIX}", "{POSITION}"],
+        "subdir": ["{ACRONYM}", "{NAME}", "{POSITION}"],
+    },
 }
 
 
@@ -339,7 +351,7 @@ default_xrf_parameters = {
         "num_triggers": 0,
         "osc_range": 0.1,
         "osc_total_range": 0.0,
-        "overlap": 0,
+        "offset": 0,
         "prefixTemplate": "{PREFIX}_{POSITION}",
         "shutterless": True,
         "skip_existing_images": False,
@@ -360,5 +372,9 @@ default_xrf_parameters = {
     "queue_entry": "xrf_spectrum",
     "requires": [],
     "schema": {},
-    "ui_schema": {},
+    "ui_schema": "{}",
+    "template_fields": {
+        "prefix": ["{PREFIX}", "{POSITION}"],
+        "subdir": ["{ACRONYM}", "{NAME}", "{POSITION}"],
+    },
 }

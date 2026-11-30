@@ -1,5 +1,7 @@
+from mxcubecore.model.nstate import NStateOption
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
 )
 
@@ -17,10 +19,7 @@ class HOModel(BaseModel):
     attributes: dict = Field({}, description="Data attributes")
     commands: dict | list = Field({}, description="Available methods")
 
-    # pyflakes are a bit picky with F821 (Undefined name),
-    # not even sure "forbid" should ba considered as an undefined name
-    class Config:
-        extra: "forbid"  # noqa: F821
+    model_config = ConfigDict(extra="forbid")
 
 
 class HOActuatorModel(HOModel):
@@ -50,14 +49,17 @@ class HOMachineInfoModel(HOModel):
 
 class HOActuatorValueChangeModel(BaseModel):
     name: str = Field("", description="Name of the hardware object to change")
-    value: str = Field("", description="New value of actuator (position)")
+    value: float | str = Field("", description="New value of actuator (position)")
 
 
 class HOBeamValueModel(BaseModel):
-    apertureList: list[str] = Field([0], description="List of available apertures")
-    currentAperture: str = Field(0, description="Current aperture label")
+    apertureList: list[str | int | NStateOption] = Field(
+        [0],
+        description="List of available beam sizes",
+    )
+    currentAperture: str = Field(0, description="Current beam size label")
     position: tuple[float, float] = Field((0, 0), description="Beam position on OAV")
-    shape: str = Field("ellipse", descrption="Beam shape")
+    shape: str = Field("ellipse", description="Beam shape")
     size_x: float = Field(
         0.01,
         description="Current beam x size (width) in millimieters",
@@ -67,8 +69,7 @@ class HOBeamValueModel(BaseModel):
         description="Current beam y size (height) in millimieters",
     )
 
-    class Config:
-        extra: "forbid"  # noqa: F821
+    model_config = ConfigDict(extra="forbid")
 
 
 class HOBeamModel(HOActuatorModel):
@@ -90,7 +91,14 @@ class BeamlineActionInputModel(BaseModel):
 
 class SampleChangerCommandInputModel(BaseModel):
     cmd: str
-    arguments: str | None = None
+    arguments: str | float | None = None
+
+
+class ChipCalibrationInputModel(BaseModel):
+    top_left: list
+    top_right: list
+    bottom_left: list
+    bottom_right: list
 
 
 class FrontEndStackTraceModel(BaseModel):
@@ -100,11 +108,10 @@ class FrontEndStackTraceModel(BaseModel):
 
 class SampleInputModel(BaseModel):
     location: str
-    sample_name: str = Field(default="", alias="sampleName")
+    sample_name: str = Field(default="", alias="sampleName", pattern=r"^[\w+\-:]*$")
     sample_id: str = Field(default="", alias="sampleID")
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class ListOfShapesModel(BaseModel):

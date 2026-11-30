@@ -54,33 +54,47 @@ conda env create --file conda-environment.yml
 conda env create --file conda-environment.yml --name another_name
 ```
 
-To switch to a specific Python version inside the conda environment,
-one can additionally use a command such as the following after environment creation,
-for example for Python 3.9:
+The conda environment only provides Python itself and the dependencies
+that are not Python packages (`ffmpeg`, `openldap`, `nodejs`, `pnpm`).
+All Python packages are installed from PyPI with Poetry (see step 5).
+
+```{warning}
+Avoid installing Python packages into this environment with `conda install`.
+Mixing Python packages from conda and from PyPI in the same environment
+can lead to version conflicts that are hard to debug.
+```
+
+### 4. Install Poetry
+
+[Poetry](https://python-poetry.org/) is used to install the Python dependencies.
+Poetry must be installed in its own isolated environment,
+**not** in the `mxcubeweb` conda environment,
+see [Poetry's installation instructions](https://python-poetry.org/docs/#installation).
+We recommend using [pipx](https://pipx.pypa.io/stable/installation/):
 
 ```
-conda install --name mxcubeweb 'python=3.9'
+pipx install poetry==2.5.1
 ```
 
-### 4. Activate the environment
+The Poetry version used by the project is defined in `pyproject.toml` (`requires-poetry`).
+
+### 5. Activate the environment and install the back-end dependencies
 
 ```
 conda activate mxcubeweb
-```
-
-### 5. Install the back-end dependencies
-
-```
 poetry install
 ```
+
+When run from an activated conda environment (other than `base`),
+Poetry installs the dependencies into that conda environment.
 
 (front-end)=
 
 ### 6. Install the front-end dependencies and build the UI
 
 ```
-pnpm --prefix ui install
-pnpm --prefix ui build
+pnpm --dir ui install
+pnpm --dir ui build
 ```
 
 ### 7. Running the application (server)
@@ -90,6 +104,9 @@ pnpm --prefix ui build
 # to the demo and build directories
 # (that is why there is an extra `$(pwd)` in the command).
 mxcubeweb-server -r $(pwd)/mxcubeweb/demo/ --static-folder $(pwd)/mxcubeweb/ui/build/ -L debug
+
+# Or for the YAML version of the demo:
+mxcubeweb-server -r $(pwd)/mxcubeweb/demo.yml/ --static-folder $(pwd)/mxcubeweb/ui/build/ -L debug
 ```
 
 _Running the above should give something similar to_
@@ -162,7 +179,7 @@ conda activate mxcubeweb
 mxcubeweb-server -r $(pwd)/mxcubeweb/demo/ --static-folder $(pwd)/mxcubeweb/ui/build/ --log-level debug
 
 # In another terminal, from the root directory of `mxcubeweb`
-pnpm --prefix ui start
+pnpm --dir ui start
 ```
 
 The above will automatically open a browser with the URL: <http://localhost:5173>
@@ -180,7 +197,7 @@ The above will automatically open a browser with the URL: <http://localhost:5173
 Keep both the backend and front-end servers running then run the following command in a third terminal, from the root directory of the project:
 
 ```
-pnpm --prefix ui e2e
+pnpm --dir ui e2e
 ```
 
 The result should look like this:
@@ -192,3 +209,38 @@ Use your favourite editor to start working with the code.
 Read the [contributing guidelines](project:/dev/contributing.md)
 and check that linting tools are set up correctly.
 There are settings [files](https://github.com/mxcube/mxcubeweb/tree/develop/.vscode) for Visual Studio Code in the repository.
+
+#### 9.5 Running with WSGI server like Gunicorn and .env
+
+The `mxcube-server` can read runtime options from a .env file. The runtime options
+are the same as the command line options but with the `MXCUBE` prefix.
+
+- MXCUBE_HWR_DIRECTORY
+- MXCUBE_STATIC_FOLDER
+- MXCUBE_LOG_FILE
+- MXCUBE_LOG_LEVEL
+- MXCUBE_ENABLED_LOGGER_LIST
+- MXCUBE_ALLOW_REMOTE
+- MXCUBE_YAML_EXPORT_DIRECTORY
+
+_Example .env file:_
+
+```
+MXCUBE_HWR_DIRECTORY="/full/path/to/mxcube/mxcubeweb/demo"
+MXCUBE_STATIC_FOLDER="/full/path/to/mxcube/mxcubeweb/ui/build/"
+MXCUBE_LOG_LEVEL=DEBUG
+MXCUBE_ALLOW_REMOTE=True
+```
+
+The server can be started with `gunicorn` like this:
+
+```
+gunicorn -k "geventwebsocket.gunicorn.workers.GeventWebSocketWorker" --workers 1 --bind 127.0.0.1:8081 wsgi:app
+```
+
+There are other alternatives to `gunicorn`.
+
+- [Waitress](https://docs.pylonsproject.org/projects/waitress/en/latest/)
+- [uWSGI](https://uwsgi-docs.readthedocs.io/)
+- [bjoern](https://pypi.org/project/bjoern/)
+- [mod_wsgi](https://modwsgi.readthedocs.io/)

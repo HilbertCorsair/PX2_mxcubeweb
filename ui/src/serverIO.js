@@ -18,45 +18,47 @@ import {
   setHarvesterState,
   updateHarvesterContents,
 } from './actions/harvester';
-import { addLogRecord } from './actions/logger';
 import { getLoginInfo, signOut } from './actions/login';
 import {
-  addDiffractionPlanAction,
   addTaskAction,
   addTaskResultAction,
   getQueue,
   setCurrentSample,
-  setSampleAttribute,
-  setStatus,
 } from './actions/queue';
-import { collapseItem, showResumeQueueDialog } from './actions/queueGUI';
-import { addChatMessage, getRaState } from './actions/remoteAccess';
+import { getRaState } from './actions/remoteAccess';
+import { setSCGlobalState } from './actions/sampleChangerMaintenance';
 import {
-  abort as abortSampleChanger,
-  setLoadedSample,
-  setSCGlobalState,
-  setSCState,
-} from './actions/sampleChanger';
-import {
+  abortCentring,
   saveMotorPosition,
-  setBeamInfo,
-  setCurrentPhase,
-  setPixelsPerMm,
-  setShapes,
-  startClickCentringAction,
   updateMotorState,
-  updateShapesAction,
-  videoMessageOverlay,
 } from './actions/sampleview';
-import { setEnergyScanResult } from './actions/taskResults';
-import { hideWaitDialog, showWaitDialog } from './actions/waitDialog';
 import {
   showGphlWorkflowParametersDialog,
   showWorkflowParametersDialog,
   updateGphlWorkflowParametersDialog,
 } from './actions/workflow';
 import { processChatMessageRecord } from './components/ChatComponent/chatMessages';
-import { CLICK_CENTRING } from './constants';
+import { CENTRING_METHOD } from './constants';
+import { addLogRecord } from './reducers/logger';
+import { setStatus } from './reducers/queue';
+import { collapseItem, showResumeQueueDialog } from './reducers/queueGUI';
+import { addChatMessage } from './reducers/remoteAccess';
+import { setLoadedSample, setState } from './reducers/sampleChanger';
+import {
+  addDiffractionPlan,
+  setSampleChecked,
+  updateSampleState,
+} from './reducers/sampleGrid';
+import {
+  setBeamInfo,
+  setCurrentPhase,
+  setPixelsPerMm,
+  showVideoMessageOverlay,
+  startClickCentring as startClickCentringAction,
+} from './reducers/sampleview';
+import { setShapes, updateShapes } from './reducers/shapes';
+import { setEnergyScanResult } from './reducers/taskResult';
+import { hideWaitDialog, showWaitDialog } from './reducers/waitDialog';
 import { store } from './store';
 
 const { dispatch } = store;
@@ -64,7 +66,7 @@ const { dispatch } = store;
 class ServerIO {
   hwrSocket = null;
   loggingSocket = null;
-  connectionLostTimeout;
+  connectionLostTimeout = null;
 
   listen() {
     clearTimeout(this.connectionLostTimeout);
@@ -123,10 +125,7 @@ class ServerIO {
     this.hwrSocket.on('ra_chat_message', (record) => {
       const { username } = store.getState().login.user;
       if (record.username !== username) {
-        const message = processChatMessageRecord(
-          { ...record, read: false },
-          username,
-        );
+        const message = processChatMessageRecord(record, username);
         dispatch(addChatMessage(message));
       }
     });
@@ -141,6 +140,10 @@ class ServerIO {
 
     this.hwrSocket.on('update_shapes', (record) => {
       dispatch(setShapes(record.shapes));
+    });
+
+    this.hwrSocket.on('abort_centring', () => {
+      dispatch(abortCentring());
     });
 
     this.hwrSocket.on('update_pixels_per_mm', (record) => {
@@ -164,11 +167,11 @@ class ServerIO {
     });
 
     this.hwrSocket.on('grid_result_available', (data) => {
-      dispatch(updateShapesAction([data.shape]));
+      dispatch(updateShapes([data.shape]));
     });
 
     this.hwrSocket.on('energy_scan_result', (data) => {
-      dispatch(setEnergyScanResult(data.pk, data.ip, data.rm));
+      dispatch(setEnergyScanResult({ pk: data.pk, ip: data.ip, rm: data.rm }));
     });
 
     this.hwrSocket.on('task', (record, callback) => {
@@ -211,12 +214,17 @@ class ServerIO {
       if (callback) {
         callback();
       }
-      dispatch(addDiffractionPlanAction(record.tasks));
+      dispatch(addDiffractionPlan(record.tasks));
     });
 
     this.hwrSocket.on('queue', (record) => {
       if (record.Signal === 'DisableSample') {
-        dispatch(setSampleAttribute([record.sampleID], 'checked', false));
+        dispatch(
+          setSampleChecked({
+            sampleIDList: [record.sampleID],
+            value: false,
+          }),
+        );
       } else if (record.Signal === 'update') {
         if (record.message === 'all') {
           dispatch(getQueue());
@@ -235,12 +243,12 @@ class ServerIO {
       switch (record.signal) {
         case 'operatingSampleChanger': {
           dispatch(
-            showWaitDialog(
-              'Sample changer in operation',
-              record.message,
-              true,
-              () => dispatch(abortSampleChanger()),
-            ),
+            showWaitDialog({
+              title: 'Sample changer in operation',
+              message: record.message,
+              blocking: true,
+              abortAction: 'abortSampleChanger',
+            }),
           );
 
           break;
@@ -249,12 +257,12 @@ class ServerIO {
         case 'loadingSample':
         case 'loadedSample': {
           dispatch(
-            showWaitDialog(
-              `Loading sample ${record.location}`,
-              record.message,
-              true,
-              () => dispatch(abortSampleChanger()),
-            ),
+            showWaitDialog({
+              title: `Loading sample ${record.location}`,
+              message: record.message,
+              blocking: true,
+              abortAction: 'abortSampleChanger',
+            }),
           );
 
           break;
@@ -263,12 +271,12 @@ class ServerIO {
         case 'unLoadingSample':
         case 'unLoadedSample': {
           dispatch(
-            showWaitDialog(
-              `Unloading sample ${record.location}`,
-              record.message,
-              true,
-              () => dispatch(abortSampleChanger()),
-            ),
+            showWaitDialog({
+              title: `Unloading sample ${record.location}`,
+              message: record.message,
+              blocking: true,
+              abortAction: 'abortSampleChanger',
+            }),
           );
 
           break;
@@ -291,13 +299,13 @@ class ServerIO {
     this.hwrSocket.on('sample_centring', (data) => {
       const numClicks = store.getState().general.clickCentringNumClicks;
 
-      if (data.method === CLICK_CENTRING) {
+      if (data.method === CENTRING_METHOD.MANUAL) {
         dispatch(startClickCentringAction());
-        const msg = `${numClicks}-Click Centring: <br />Select centered position or center`;
-        dispatch(videoMessageOverlay(true, msg));
+        const msg = `${numClicks}-Click Centring: \nSelect centered position or center`;
+        dispatch(showVideoMessageOverlay({ show: true, msg }));
       } else {
-        const msg = 'Auto loop centring: <br /> Save position or re-center';
-        dispatch(videoMessageOverlay(true, msg));
+        const msg = 'Auto loop centring: \n Save position or re-center';
+        dispatch(showVideoMessageOverlay({ show: true, msg }));
       }
     });
 
@@ -318,11 +326,11 @@ class ServerIO {
       );
 
       if (!wasInControl && inControl && !hasIncomingRequest) {
-        dispatch(showWaitDialog('You were given control', message));
+        dispatch(showWaitDialog({ title: 'You were given control', message }));
       } else if (wasInControl && !inControl) {
-        dispatch(showWaitDialog('You lost control'));
+        dispatch(showWaitDialog({ title: 'You lost control' }));
       } else if (wasRequestingControl && !requestsControl && !inControl) {
-        dispatch(showWaitDialog('You were denied control', message));
+        dispatch(showWaitDialog({ title: 'You were denied control', message }));
       }
     });
 
@@ -389,7 +397,7 @@ class ServerIO {
     });
 
     this.hwrSocket.on('sc_state', (state) => {
-      dispatch(setSCState(state));
+      dispatch(setState(state));
     });
 
     this.hwrSocket.on('loaded_sample_changed', (data) => {
@@ -431,6 +439,10 @@ class ServerIO {
 
     this.hwrSocket.on('harvester_contents_update', () => {
       dispatch(updateHarvesterContents());
+    });
+
+    this.hwrSocket.on('sc_sample_state_update', (data) => {
+      dispatch(updateSampleState(data.sample));
     });
   }
 

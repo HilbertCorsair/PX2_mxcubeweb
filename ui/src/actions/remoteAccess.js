@@ -10,17 +10,21 @@ import {
   sendTakeControl,
   sendUpdateAllowRemote,
   sendUpdateNickname,
-  sendUpdateTimeoutGivesControl,
 } from '../api/remoteAccess';
-import { processChatMessageRecord } from '../components/ChatComponent/chatMessages';
+import {
+  addChatMessage,
+  markAllMessagesRead,
+  setAllowRemote,
+  setRemoteAccessState,
+} from '../reducers/remoteAccess';
+import { showWaitDialog } from '../reducers/waitDialog';
 import { showErrorPanel } from './general';
 import { getLoginInfo } from './login';
-import { showWaitDialog } from './waitDialog';
 
 export function getRaState() {
   return async (dispatch) => {
     const data = await fetchRemoteAccessState();
-    dispatch({ type: 'SET_RA_STATE', data: data.data });
+    dispatch(setRemoteAccessState(data.data));
   };
 }
 
@@ -39,12 +43,12 @@ export function requestControl(message) {
 
       dispatch(getLoginInfo());
       dispatch(
-        showWaitDialog(
-          'Asking for control',
-          'Please wait while asking for control',
-          true,
-          () => dispatch(cancelControlRequest()),
-        ),
+        showWaitDialog({
+          title: 'Asking for control',
+          message: 'Please wait while asking for control',
+          blocking: true,
+          abortAction: 'cancelControlRequest',
+        }),
       );
     } catch (error) {
       if (error.status === 409) {
@@ -57,7 +61,7 @@ export function requestControl(message) {
   };
 }
 
-function cancelControlRequest() {
+export function cancelControlRequest() {
   return async (dispatch) => {
     await sendCancelControlRequest();
     dispatch(getLoginInfo());
@@ -99,32 +103,7 @@ export function respondToControlRequest(giveCtrl = true, message = '') {
 export function updateAllowRemote(allow) {
   return async (dispatch) => {
     await sendUpdateAllowRemote(allow);
-    dispatch({ type: 'SET_ALLOW_REMOTE', allow });
-  };
-}
-
-export function updateTimeoutGivesControl(timeoutGivesControl) {
-  return async (dispatch) => {
-    await sendUpdateTimeoutGivesControl(timeoutGivesControl);
-    dispatch({ type: 'SET_TIMEOUT_GIVES_CONTROL', timeoutGivesControl });
-  };
-}
-
-export function setChatMessages(messages) {
-  return { type: 'SET_CHAT_MESSAGES', messages };
-}
-
-export function addChatMessage(message) {
-  return { type: 'ADD_CHAT_MESSAGE', message };
-}
-
-export function processFetchedChatMessages(fetchedMessages, username) {
-  return (dispatch) => {
-    const built = fetchedMessages.map((entry) =>
-      processChatMessageRecord(entry, username),
-    );
-
-    dispatch(setChatMessages(built));
+    dispatch(setAllowRemote(allow));
   };
 }
 
@@ -147,13 +126,8 @@ export function sendChatMessage(message, username) {
 }
 
 export function markAllAsRead() {
-  return async (dispatch, getState) => {
-    const { messages } = getState().remoteAccess;
-
-    const updatedMessages = messages.map((msg) => ({ ...msg, read: true }));
-
-    dispatch(setChatMessages(updatedMessages));
-
+  return async (dispatch) => {
+    dispatch(markAllMessagesRead());
     await sendSetAllMessagesRead();
   };
 }

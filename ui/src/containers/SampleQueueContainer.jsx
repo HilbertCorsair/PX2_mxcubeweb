@@ -1,174 +1,102 @@
-/* eslint-disable react/destructuring-assignment */
-import React from 'react';
-import { Nav } from 'react-bootstrap';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
+import { Nav, Stack } from 'react-bootstrap';
 
-import { showDialog } from '../actions/general';
-import { addTask } from '../actions/queue';
-import { showList } from '../actions/queueGUI';
-import { showTaskForm } from '../actions/taskForm';
-import { showWorkflowParametersDialog } from '../actions/workflow';
 import UserMessage from '../components/Notify/UserMessage';
 import CurrentTree from '../components/SampleQueue/CurrentTree';
 import QueueControl from '../components/SampleQueue/QueueControl';
 import TodoTree from '../components/SampleQueue/TodoTree';
+import SSXChip from '../components/SSXChip/SSXChip';
 import loader from '../img/loader.gif';
+import { showList } from '../reducers/queueGUI';
+import { useAppDispatch, useAppSelector } from '../ts-store';
+import { getSampleName } from '../utils';
 import styles from './SampleQueueContainer.module.css';
 
-class SampleQueueContainer extends React.Component {
-  constructor(props) {
-    super(props);
-    this.handleSelect = this.handleSelect.bind(this);
-  }
+function SampleQueueContainer() {
+  const dispatch = useAppDispatch();
 
-  handleSelect(selectedKey) {
-    this.props.showList(selectedKey);
-  }
+  const currentSampleID = useAppSelector((state) => state.queue.current);
+  const sampleOrder = useAppSelector((state) => state.sampleGrid.order);
+  const queue = useAppSelector((state) => state.queue.queue);
+  const sampleList = useAppSelector((state) => state.sampleGrid.sampleList);
+  const visibleList = useAppSelector((state) => state.queueGUI.visibleList);
+  const loading = useAppSelector((state) => state.queueGUI.loading);
 
-  render() {
-    const {
-      checked,
-      currentSampleID,
-      sampleOrder,
-      queue,
-      sampleList,
-      showForm,
-      displayData,
-      visibleList,
-      loading,
-    } = this.props;
+  const mode = useAppSelector((state) => state.general.mode);
 
-    // go through the queue, check if sample has been collected or not
-    // to make todo lists
-    const todo = [];
+  // Find samples in the queue that have not yet been collected
+  const todo = sampleOrder
+    .filter((id) => queue.includes(id))
+    .map((id) => sampleList[id])
+    .filter(
+      (sample) => sample?.sampleID !== currentSampleID && sample?.checked,
+    );
 
-    for (const key of sampleOrder) {
-      if (queue.includes(key)) {
-        const sample = sampleList[key];
+  const currentSample = currentSampleID
+    ? sampleList[currentSampleID]
+    : undefined;
 
-        if (sample.sampleID !== currentSampleID && sample.checked) {
-          todo.push(sample.sampleID);
-        }
-      }
-    }
+  const currentTabLabel = currentSample
+    ? `Sample: ${getSampleName(currentSample)}`
+    : 'Current';
 
-    let sampleName = '';
-    let proteinAcronym = '';
+  return (
+    <Stack className="flex-grow-1" gap={3}>
+      <QueueControl />
 
-    if (currentSampleID) {
-      const sampleData = sampleList[currentSampleID] || {};
-      sampleName = sampleData.sampleName || '';
-      proteinAcronym = sampleData.proteinAcronym
-        ? `${sampleData.proteinAcronym} -`
-        : '';
-    }
+      <div className={styles.queue}>
+        <Nav
+          className={styles.queueNav}
+          variant="tabs"
+          fill
+          justify
+          defaultActiveKey="current"
+          activeKey={visibleList}
+          onSelect={(selectedKey) => dispatch(showList(selectedKey))}
+        >
+          <Nav.Item>
+            <Nav.Link eventKey="current" className={styles.queueNavLink}>
+              <b>{currentTabLabel}</b>
+            </Nav.Link>
+          </Nav.Item>
+          <Nav.Item>
+            <Nav.Link eventKey="todo" className={styles.queueNavLink}>
+              <b>Queued Samples ({todo.length})</b>
+            </Nav.Link>
+          </Nav.Item>
+          {mode === 'SSX-CHIP' && (
+            <Nav.Item>
+              <Nav.Link eventKey="chip" className="queue-nav-link">
+                <i className="fas fa-braille" /> &nbsp; <b>Chip callibration</b>
+              </Nav.Link>
+            </Nav.Item>
+          )}
+        </Nav>
 
-    return (
-      <div className={styles.container}>
-        <QueueControl />
         <div className={styles.queueBody}>
-          <Nav
-            variant="tabs"
-            fill
-            justify
-            defaultActiveKey="current"
-            activeKey={visibleList}
-            onSelect={this.handleSelect}
-            className={styles.queueNav}
-          >
-            <Nav.Item>
-              <Nav.Link eventKey="current" className={styles.queueNavLink}>
-                <b>
-                  {currentSampleID
-                    ? `Sample: ${proteinAcronym} ${sampleName}`
-                    : 'Current'}
-                </b>
-              </Nav.Link>
-            </Nav.Item>
-            <Nav.Item>
-              <Nav.Link eventKey="todo" className={styles.queueNavLink}>
-                <b>Queued Samples ({todo.length})</b>
-              </Nav.Link>
-            </Nav.Item>
-          </Nav>
-          {loading ? (
-            <div className={styles.centerInBox} style={{ zIndex: '1000' }}>
+          {loading && (
+            <div className={styles.loader} style={{ zIndex: '1000' }}>
               <img src={loader} className="img-fluid" width="100" alt="" />
             </div>
-          ) : null}
-          <CurrentTree
-            show={visibleList === 'current'}
-            mounted={currentSampleID}
-            sampleList={sampleList}
-            checked={checked}
-            showForm={showForm}
-            displayData={displayData}
-            addTask={this.props.addTask}
-            plotsData={this.props.plotsData}
-            plotsInfo={this.props.plotsInfo}
-            shapes={this.props.shapes}
-            showDialog={this.props.showDialog}
-            showWorkflowParametersDialog={
-              this.props.showWorkflowParametersDialog
-            }
-          />
+          )}
+          {visibleList === 'current' && currentSample && (
+            <CurrentTree currentSample={currentSample} />
+          )}
           {visibleList === 'todo' && <TodoTree list={todo} />}
-          <div className={styles.queueMessages}>
-            <div className={styles.queueMessagesTitle}>
-              <span
-                style={{ marginRight: '7px' }}
-                className="fas fa-lg fa-info-circle"
-              />
-              Log messages:
-            </div>
-            <div className={styles.queueMessagesBody}>
-              <UserMessage />
-            </div>
-          </div>
+          {visibleList === 'chip' && mode === 'SSX-CHIP' && <SSXChip />}
         </div>
       </div>
-    );
-  }
+
+      <div className={styles.logs}>
+        <div className={styles.logsHeader}>
+          <span className="fas fa-md fa-info-circle me-2" />
+          Log messages
+        </div>
+        <div className={styles.logsBody}>
+          <UserMessage />
+        </div>
+      </div>
+    </Stack>
+  );
 }
 
-function mapStateToProps(state) {
-  return {
-    searchString: state.queueGUI.searchString,
-    currentSampleID: state.queue.currentSampleID,
-    visibleList: state.queueGUI.visibleList,
-    queue: state.queue.queue,
-    sampleList: state.sampleGrid.sampleList,
-    sampleOrder: state.sampleGrid.order,
-    checked: state.queue.checked,
-    displayData: state.queueGUI.displayData,
-    loading: state.queueGUI.loading,
-    plotsData: state.beamline.plotsData,
-    plotsInfo: state.beamline.plotsInfo,
-    selectedShapes: state.sampleview.selectedShapes,
-    shapes: state.shapes,
-  };
-}
-
-function mapDispatchToProps(dispatch) {
-  return {
-    // Queue actions
-    addTask: bindActionCreators(addTask, dispatch),
-
-    // Workflow action
-    showWorkflowParametersDialog: bindActionCreators(
-      showWorkflowParametersDialog,
-      dispatch,
-    ),
-
-    showList: bindActionCreators(showList, dispatch),
-
-    showForm: bindActionCreators(showTaskForm, dispatch),
-    showDialog: bindActionCreators(showDialog, dispatch),
-  };
-}
-
-export default connect(
-  mapStateToProps,
-  mapDispatchToProps,
-)(SampleQueueContainer);
+export default SampleQueueContainer;

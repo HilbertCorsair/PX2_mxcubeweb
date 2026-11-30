@@ -8,7 +8,6 @@
 .samplesGridTableItem {
   list-style-type: none !important;
   padding: 0;
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.05) !important;
 }
 
 .samplesGridTableItemNamePt {
@@ -19,7 +18,7 @@
 .samplesGridTableItemNameProteinAcronym {
   font-size: small;
   font-weight: bold;
-  pointer-events: auto;
+  cursor: pointer;
   max-width: 160px;
   background: #5cb85c;
   overflow: hidden;

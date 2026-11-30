@@ -2,7 +2,7 @@
 /* eslint-disable react/no-multi-comp */
 import './style.css';
 
-import React from 'react';
+import { useState } from 'react';
 import { Button, Col, Form, Row } from 'react-bootstrap';
 import { TiTimes, TiWarning } from 'react-icons/ti';
 import { Field } from 'redux-form';
@@ -14,11 +14,10 @@ export function getLastUsedParameters(type, newParams) {
 }
 
 export function saveToLastUsedParameters(formName, parameters, exclude = []) {
-  const params = { ...parameters };
-
-  exclude.forEach((paramName) => {
-    delete params[paramName];
-  });
+  const excluded = new Set(exclude);
+  const params = Object.fromEntries(
+    Object.entries(parameters).filter(([key]) => !excluded.has(key)),
+  );
 
   localStorage.setItem(`last${formName}Parameters`, JSON.stringify(params));
 }
@@ -356,43 +355,38 @@ export function FieldsRow({ children }) {
   );
 }
 
-export class CollapsableRows extends React.Component {
-  constructor(props) {
-    super(props);
+/**
+ * @typedef {Object} CollapsableRowsProps
+ * @property {React.ReactNode} children
+ * @property {boolean} [defaultCollapsed=true]
+ */
 
-    this.state = { collapsed: true };
-  }
+/**
+ * CollapsableRows component
+ * @param {CollapsableRowsProps} props
+ * @returns {JSX.Element}
+ */
+export function CollapsableRows({ children, defaultCollapsed = true }) {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
 
-  render() {
-    return (
-      <div>
-        <Row>
-          <Col sm={12}>
-            <center>
-              {this.state.collapsed ? (
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    this.setState({ collapsed: false });
-                  }}
-                >
-                  Show more
-                </Button>
-              ) : (
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    this.setState({ collapsed: true });
-                  }}
-                >
-                  Hide
-                </Button>
-              )}
-            </center>
-          </Col>
-        </Row>
-        {this.state.collapsed ? '' : this.props.children}
-      </div>
-    );
-  }
+  return (
+    <div>
+      <Row>
+        <Col sm={12}>
+          <center>
+            {collapsed ? (
+              <Button variant="link" onClick={() => setCollapsed(false)}>
+                Show more
+              </Button>
+            ) : (
+              <Button variant="link" onClick={() => setCollapsed(true)}>
+                Hide
+              </Button>
+            )}
+          </center>
+        </Col>
+      </Row>
+      {collapsed ? null : children}
+    </div>
+  );
 }

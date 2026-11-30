@@ -1,192 +1,143 @@
-/* eslint-disable react/destructuring-assignment */
-import { Component } from 'react';
 import { Col, Container, Row } from 'react-bootstrap';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
+import { useSelector } from 'react-redux';
 
-import {
-  executeCommand,
-  logFrontEndTraceBack,
-  setAttribute,
-} from '../actions/beamline';
-import { addShape } from '../actions/sampleview';
-import { showTaskForm } from '../actions/taskForm';
 import PlateManipulator from '../components/Equipment/PlateManipulator';
 import motorInputStyles from '../components/MotorInput/MotorInput.module.css';
-import ApertureInput from '../components/SampleView/ApertureInput';
+import BeamSizeInput from '../components/SampleView/BeamSizeInput';
 import ContextMenu from '../components/SampleView/ContextMenu';
 import MotorControls from '../components/SampleView/MotorControls';
+import { NStateHOInput } from '../components/SampleView/NStateHOInput';
 import PhaseInput from '../components/SampleView/PhaseInput';
 import SampleImage from '../components/SampleView/SampleImage';
-import SSXChipControl from '../components/SSXChip/SSXChipControl';
 import BeamlineSetupContainer from './BeamlineSetupContainer';
 import DefaultErrorBoundary from './DefaultErrorBoundary';
 import SampleQueueContainer from './SampleQueueContainer';
 import styles from './SampleViewContainer.module.css';
 
-class SampleViewContainer extends Component {
-  constructor(props) {
-    super(props);
-    this.getControlAvailability = this.getControlAvailability.bind(this);
+function getShapes(shapes, type) {
+  return Object.fromEntries(
+    Object.entries(shapes).filter(([_, shape]) => shape.t === type),
+  );
+}
+
+function SampleViewContainer() {
+  const shapes = useSelector((state) => state.shapes.shapes) || {};
+  const uiproperties = useSelector((state) => state.uiproperties);
+  const hardwareObjects = useSelector(
+    (state) => state.beamline.hardwareObjects,
+  );
+  const sampleChangerContents = useSelector(
+    (state) => state.sampleChanger.contents,
+  );
+
+  if (!('sample_view_motors' in uiproperties)) {
+    return null;
   }
 
-  getControlAvailability(name) {
-    const { uiproperties } = this.props;
-    const available = uiproperties.sample_view_video_controls.components.find(
-      (component) => component.id === name && component.show === true,
-    );
+  const { components } = uiproperties?.sample_view ?? [];
 
-    return available?.show || false;
-  }
+  const phaseControl = components.find((c) => c.attribute === 'phase_control');
+  const beamSize = components.find((c) => c.attribute === 'beam_size');
 
-  render() {
-    const { uiproperties, currentSampleID, shapes = {} } = this.props;
+  const nStates = new Set(
+    Object.entries(hardwareObjects)
+      .filter(([_, ho]) => ho.type === 'NSTATE')
+      .map(([name, _]) => name),
+  );
+  const nStatesComponents =
+    components.filter((component) => nStates.has(component.attribute)) ?? [];
 
-    if (!('sample_view_motors' in uiproperties)) {
-      return null;
-    }
+  const points = getShapes(shapes, 'P');
+  const twoDPoints = getShapes(shapes, '2DP');
+  const lines = getShapes(shapes, 'L');
+  const grids = getShapes(shapes, 'G');
+  const selectedGrids = Object.values(grids).filter((s) => s.selected);
 
-    const phase_control = uiproperties.sample_view?.components?.find(
-      (c) => c.attribute === 'phase_control',
-    );
-    const beam_size = uiproperties?.sample_view?.components.find(
-      (c) => c.attribute === 'beam_size',
-    );
+  return (
+    <Container className="d-flex flex-column" fluid>
+      <Row
+        style={{
+          flex: 'none',
+          background: '#fafafa',
+          borderBottom: '1px solid lightgray',
+          paddingBottom: '0em',
+        }}
+      >
+        <Col sm={12}>
+          <DefaultErrorBoundary>
+            <BeamlineSetupContainer />
+          </DefaultErrorBoundary>
+        </Col>
+      </Row>
 
-    const points = Object.fromEntries(
-      Object.entries(shapes).filter(([_, shape]) => shape.t === 'P'),
-    );
-    const twoDPoints = Object.fromEntries(
-      Object.entries(shapes).filter(([_, shape]) => shape.t === '2DP'),
-    );
-    const lines = Object.fromEntries(
-      Object.entries(shapes).filter(([_, shape]) => shape.t === 'L'),
-    );
-    const grids = Object.fromEntries(
-      Object.entries(shapes).filter(([_, shape]) => shape.t === 'G'),
-    );
-    const selectedGrids = Object.values(grids).filter((s) => s.selected);
-
-    return (
-      <Container fluid>
-        <Row
-          style={{
-            background: '#fafafa',
-            borderBottom: '1px solid lightgray',
-            paddingBottom: '0em',
-          }}
-        >
-          <Col sm={12}>
-            <DefaultErrorBoundary>
-              <BeamlineSetupContainer />
-            </DefaultErrorBoundary>
-          </Col>
-        </Row>
-        <Row className="gx-3 mt-2 pt-1">
-          <Col sm={2} xxl={1} className={styles.controllers}>
-            <DefaultErrorBoundary>
-              {phase_control !== undefined && (
-                <div className={motorInputStyles.container}>
-                  <label
-                    className={motorInputStyles.label}
-                    htmlFor="PhaseInput"
-                  >
-                    {phase_control.label}
-                  </label>
-                  <PhaseInput />
-                </div>
-              )}
-              {beam_size !== undefined && (
-                <div className={motorInputStyles.container}>
-                  <label
-                    className={motorInputStyles.label}
-                    htmlFor="ApertureInput"
-                  >
-                    {beam_size.label}
-                  </label>
-                  <ApertureInput />
-                </div>
-              )}
-
-              {this.props.mode === 'SSX-CHIP' && (
-                <SSXChipControl
-                  showForm={this.props.showForm}
-                  currentSampleID={currentSampleID}
-                  sampleData={this.props.sampleList[currentSampleID]}
-                  defaultParameters={this.props.defaultParameters}
-                  groupFolder={this.props.groupFolder}
-                  hardwareObjects={this.props.hardwareObjects}
-                  uiproperties={uiproperties.sample_view_motors}
-                  addShape={this.props.addShape}
-                  grids={grids}
-                  selectedGrids={selectedGrids}
-                  setAttribute={this.props.setAttribute}
-                  sendExecuteCommand={this.props.sendExecuteCommand}
+      <Row className="flex-grow-1 gx-3 py-3">
+        <Col sm={2} xxl={1} className={styles.controllers}>
+          <DefaultErrorBoundary>
+            {phaseControl !== undefined && (
+              <div className={motorInputStyles.container}>
+                <label className={motorInputStyles.label} htmlFor="PhaseInput">
+                  {phaseControl.label}
+                </label>
+                <PhaseInput tooltip={phaseControl.tooltip} />
+              </div>
+            )}
+            {beamSize !== undefined && (
+              <div className={motorInputStyles.container}>
+                <label
+                  className={motorInputStyles.label}
+                  htmlFor="BeamSizeInput"
+                >
+                  {beamSize.label}
+                </label>
+                <BeamSizeInput tooltip={beamSize.tooltip} />
+              </div>
+            )}
+            {nStatesComponents.map((component) => (
+              <div
+                className={motorInputStyles.container}
+                key={component.attribute}
+              >
+                <label
+                  className={motorInputStyles.label}
+                  htmlFor={component.attribute}
+                >
+                  {component.label || component.attribute}
+                </label>
+                <NStateHOInput
+                  name={component.attribute}
+                  id={component.attribute}
+                  tooltip={component.tooltip}
                 />
-              )}
-              {this.props.sampleChangerContents.name === 'PlateManipulator' && (
-                <PlateManipulator inPopover />
-              )}
+              </div>
+            ))}
+            {sampleChangerContents.name === 'PlateManipulator' && (
+              <PlateManipulator inPopover />
+            )}
 
-              <MotorControls />
-            </DefaultErrorBoundary>
-          </Col>
-          <Col sm={6}>
-            <DefaultErrorBoundary>
-              <ContextMenu
-                getControlAvailability={this.getControlAvailability}
-              />
-              <SampleImage
-                points={points}
-                twoDPoints={twoDPoints}
-                lines={lines}
-                grids={grids}
-                selectedGrids={selectedGrids}
-              />
-            </DefaultErrorBoundary>
-          </Col>
-          <Col
-            sm={4}
-            xxl={5}
-            className={styles.queue}
-            style={{ display: 'flex' }}
-          >
-            <DefaultErrorBoundary>
-              <SampleQueueContainer />
-            </DefaultErrorBoundary>
-          </Col>
-        </Row>
-      </Container>
-    );
-  }
+            <MotorControls />
+          </DefaultErrorBoundary>
+        </Col>
+
+        <Col sm={6}>
+          <DefaultErrorBoundary>
+            <ContextMenu />
+            <SampleImage
+              points={points}
+              twoDPoints={twoDPoints}
+              lines={lines}
+              grids={grids}
+              selectedGrids={selectedGrids}
+            />
+          </DefaultErrorBoundary>
+        </Col>
+
+        <Col className={styles.queue} sm={4} xxl={5}>
+          <DefaultErrorBoundary>
+            <SampleQueueContainer />
+          </DefaultErrorBoundary>
+        </Col>
+      </Row>
+    </Container>
+  );
 }
-
-function mapStateToProps(state) {
-  return {
-    sampleList: state.sampleGrid.sampleList,
-    currentSampleID: state.queue.currentSampleID,
-    groupFolder: state.queue.groupFolder,
-    hardwareObjects: state.beamline.hardwareObjects,
-    defaultParameters: state.taskForm.defaultParameters,
-    shapes: state.shapes.shapes,
-    remoteAccess: state.remoteAccess,
-    uiproperties: state.uiproperties,
-    mode: state.general.mode,
-    sampleChangerContents: state.sampleChanger.contents,
-  };
-}
-
-function mapDispatchToProps(dispatch) {
-  return {
-    addShape: bindActionCreators(addShape, dispatch),
-    showForm: bindActionCreators(showTaskForm, dispatch),
-    setAttribute: bindActionCreators(setAttribute, dispatch),
-    sendExecuteCommand: bindActionCreators(executeCommand, dispatch),
-    logFrontEndTraceBack: bindActionCreators(logFrontEndTraceBack, dispatch),
-  };
-}
-
-export default connect(
-  mapStateToProps,
-  mapDispatchToProps,
-)(SampleViewContainer);
+export default SampleViewContainer;

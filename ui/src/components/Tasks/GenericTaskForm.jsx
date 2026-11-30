@@ -41,24 +41,20 @@ class GenericTaskForm extends React.Component {
     this.jsformData = {};
   }
 
+  get jsFormStorageKey() {
+    return `current${this.props.taskData.type}Parameters`;
+  }
+
+  get isFormValid() {
+    return this.props.valid && this.state.rjsfErrors.length === 0;
+  }
+
   submitAddToQueue() {
     this.props.handleSubmit(this.addToQueue.bind(this, false))();
   }
 
   submitRunNow() {
     this.props.handleSubmit(this.addToQueue.bind(this, true))();
-  }
-
-  get jsFormStorageKey() {
-    return `current${this.props.taskData.type}Parameters`;
-  }
-
-  get isFormValid() {
-    return (
-      this.props.valid &&
-      this.props.taskData.parameters.shape !== -1 &&
-      this.state.rjsfErrors.length === 0
-    );
   }
 
   clearCurrentJSFormParameters() {
@@ -95,6 +91,7 @@ class GenericTaskForm extends React.Component {
       'selection',
       'experiment_name',
       'chip_type',
+      'beam_size',
     ];
 
     saveToLastUsedParameters(this.props.taskData.type, parameters, [
@@ -265,7 +262,7 @@ class GenericTaskForm extends React.Component {
             </Row>
             <Row>
               {this.props.useExperimentName ? (
-                <Col xs={6}>
+                <Col xs={6} style={{ marginBottom: '10px' }}>
                   <InputField
                     propName="experimentName"
                     label="Experiment Name"

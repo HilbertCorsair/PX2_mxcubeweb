@@ -1,5 +1,6 @@
 import io
 import logging
+from threading import Lock
 from typing import ClassVar
 
 from flask import send_file
@@ -53,20 +54,19 @@ class SampleViewAdapter(AdapterBase):
         self._click_count = 0
         self._click_limit = int(HWR.beamline.config.click_centring_num_clicks or 3)
         self._centring_point_id = None
+        self._error = False
+        self._click_lock = Lock()
+        self._click_in_progress = False
 
         self._ho.connect("shapesChanged", self._emit_shapes_updated)
         self._ho.connect("newGridResult", self._handle_grid_result)
 
-        # Centring lives on the sample view, not on the diffractometer: it is
-        # SampleView that owns current_centring_procedure and emits these four
-        # signals. Subscribing on the diffractometer silently produced a UI
-        # that never heard a centring event.
         self._ho.connect("centringStarted", self._centring_started)
         self._ho.connect("centringSuccessful", self._wait_for_centring_finishes)
         self._ho.connect("centringFailed", self._wait_for_centring_finishes)
         self._ho.connect("centringAccepted", self._centring_add_current_point)
 
-        zoom_motor = HWR.beamline.diffractometer.get_object_by_role("zoom")
+        zoom_motor = HWR.beamline.diffractometer.zoom
 
         if zoom_motor:
             zoom_motor.connect("stateChanged", self._zoom_changed)
@@ -74,6 +74,13 @@ class SampleViewAdapter(AdapterBase):
         # The MD2 updates its camera scale after the zoom has settled, so also
         # forward the calibration itself, not only the zoom state change.
         HWR.beamline.diffractometer.connect("pixelsPerMmChanged", self._zoom_changed)
+        HWR.beamline.queue_manager.connect(
+            "queue_execution_finished",
+            self._queue_execution_finished_handler,
+        )
+
+    def _queue_execution_finished_handler(self, queue_state=None):  # noqa: ARG002
+        self._emit_shapes_updated()
 
     def _centring_add_current_point(self, *args):
         shape = self._ho.get_shape(self._centring_point_id)
@@ -81,19 +88,20 @@ class SampleViewAdapter(AdapterBase):
         # There is no current centered point shape when the centring is done
         # by software like Workflows, so we add one.
         if not shape:
-            try:
-                if args[0]:
-                    motors = args[1]["motors"]
-                    (x, y) = self._ho.motor_positions_to_screen(motors)
-                    self._centring_update_current_point(motors, x, y)
-                    shape = self._ho.get_shape(self._centring_point_id)
-            except Exception:
-                logging.getLogger("MX3.HWR").exception("Centring failed !")
+            if len(args) > 1 and isinstance(args[1], dict):
+                motor_positions = args[1].get("motors")
+            else:
+                motor_positions = self._ho.get_positions()
+            (x, y) = self._ho.motor_positions_to_screen(motor_positions)
+            self._centring_update_current_point(motor_positions, x, y)
+            shape = self._ho.get_shape(self._centring_point_id)
 
         if shape:
             shape.state = "SAVED"
             self._emit_shapes_updated()
             self._centring_point_id = None
+        else:
+            logging.getLogger("MX3.HWR").exception("Centring failed !")
 
     def _centring_update_current_point(self, motor_positions, x, y):
         point = self._ho.get_shape(self._centring_point_id)
@@ -108,6 +116,12 @@ class SampleViewAdapter(AdapterBase):
 
         self._emit_shapes_updated()
 
+    def centring_remove_current_point(self):
+        if self._centring_point_id:
+            HWR.beamline.sample_view.delete_shape(self._centring_point_id)
+            self._emit_shapes_updated()
+            self._centring_point_id = None
+
     def _wait_for_centring_finishes(self, *args, **kwargs):  # noqa: ARG002
         """Executed when a centring is finished."""
         try:
@@ -120,7 +134,7 @@ class SampleViewAdapter(AdapterBase):
         if self.app.lims.get_current_sample().get("sampleID", "") == "":
             return
 
-        # If centering is valid add the point, otherwise remove it
+        # If centring is valid add the point, otherwise remove it
         if centring_status["valid"]:
             motor_positions = centring_status["motors"]
             motor_positions.pop("zoom", None)
@@ -133,17 +147,16 @@ class SampleViewAdapter(AdapterBase):
 
             if self.app.AUTO_MOUNT_SAMPLE:
                 self._ho.accept_centring()
+        else:
+            self._error = True
 
     def _centring_started(self, method, *args):  # noqa: ARG002
         msg = {"method": method}
 
-        # "Manual" / "Automatic" are the literals SampleView emits; the legacy
-        # GenericDiffractometer CENTRING_METHOD_* constants do not exist on
-        # AbstractDiffractometer.
-        if method in ["Computer automatic", "Automatic"]:
-            msg = {"method": qe.CENTRING_METHOD.LOOP}
-        elif method == "Manual":
+        if method in ["Manual"]:
             msg = {"method": qe.CENTRING_METHOD.MANUAL}
+        else:
+            msg = {"method": qe.CENTRING_METHOD.LOOP}
 
         self.app.server.emit("sample_centring", msg, namespace="/hwr")
 
@@ -166,8 +179,19 @@ class SampleViewAdapter(AdapterBase):
 
     def _handle_grid_result(self, shape):
         self.app.server.emit(
-            "grid_result_available", {"shape": shape}, namespace="/hwr"
+            "grid_result_available",
+            {"shape": to_camel(shape.as_dict())},
+            namespace="/hwr",
         )
+
+    def _get_grid_centre_positions(self, shape_data, x, y):
+        """Get the motor positions for the centre of the grid shape."""
+        x_c = x + (shape_data["num_cols"] / 2.0) * shape_data["cell_width"]
+        y_c = y + (shape_data["num_rows"] / 2.0) * shape_data["cell_height"]
+        centre_positions = self._ho.get_centred_point_from_coord(
+            x_c, y_c, return_by_names=True
+        )
+        return centre_positions
 
     def centring_clicks_left(self):
         return self._click_limit - self._click_count
@@ -214,12 +238,6 @@ class SampleViewAdapter(AdapterBase):
 
         pixels_per_mm = HWR.beamline.diffractometer.get_pixels_per_mm()
 
-        # We need to get the beam size when changing the image
-        # size because of the current front end implementation.
-        # This not necessary and can be removed.
-        beam_ho = HWR.beamline.beam
-        sx, sy, shape, _label = beam_ho.get_value()
-
         data = {
             "pixelsPerMm": pixels_per_mm,
             "imageWidth": width,
@@ -230,10 +248,6 @@ class SampleViewAdapter(AdapterBase):
             "videoSizes": video_sizes,
             "videoHash": self._ho.camera.stream_hash,
             "videoURL": self.app.CONFIG.app.VIDEO_STREAM_URL,
-            "position": beam_ho.get_beam_position_on_screen(),
-            "size_x": sx,
-            "size_y": sy,
-            "shape": shape.value,
         }
 
         # When argussight is enabled, the beamline cameras (including the OAV /
@@ -327,19 +341,20 @@ class SampleViewAdapter(AdapterBase):
         return self.sample_image_meta_data()
 
     def move_to_centred_position(self, point_id: str):
-        point = self._ho.move_to_centred_position(point_id)
+        point = self._ho.get_shape(point_id)
 
-        if not point:
-            msg = "Could not move to centred position"
-            raise RuntimeError(msg)
-
-        return {}
+        if point:
+            motor_positions = point.get_centred_position().as_dict()
+            HWR.beamline.diffractometer.set_value_motors(motor_positions)
+            HWR.beamline.diffractometer.save_centring_positions()
+            return {}
+        msg = "Could not move to centred position"
+        raise RuntimeError(msg)
 
     def update_shapes(self, shapes: ListOfShapesModel) -> dict:
         updated_shapes = []
         for s in shapes.shapes:
             shape_data = from_camel(s)
-            dm = HWR.beamline.diffractometer
             pos = []
 
             # Get the shape if already exists
@@ -354,7 +369,9 @@ class SampleViewAdapter(AdapterBase):
                 # Store pixels per mm for third party software, to facilitate
                 # certain calculations
 
-                shape_data["pixels_per_mm"] = dm.get_pixels_per_mm()
+                shape_data["pixels_per_mm"] = (
+                    HWR.beamline.diffractometer.get_pixels_per_mm()
+                )
 
                 shape_data["beam_pos"] = (
                     HWR.beamline.beam.get_beam_position_on_screen()[0],
@@ -374,21 +391,10 @@ class SampleViewAdapter(AdapterBase):
 
                         # We also store the center of the grid
                         if t == "G":
-                            # coords for the center of the grid
-                            x_c = (
-                                x
-                                + (shape_data["num_cols"] / 2.0)
-                                * shape_data["cell_width"]
+                            centre_positions = self._get_grid_centre_positions(
+                                shape_data, x, y
                             )
-                            y_c = (
-                                y
-                                + (shape_data["num_rows"] / 2.0)
-                                * shape_data["cell_height"]
-                            )
-                            center_positions = self._ho.get_centred_point_from_coord(
-                                x_c, y_c, return_by_names=True
-                            )
-                            pos.append(center_positions)
+                            pos.append(centre_positions)
 
                         shape = self._ho.add_shape_from_mpos(
                             pos, (x, y), t, state, user_state
@@ -404,6 +410,31 @@ class SampleViewAdapter(AdapterBase):
             # shape will be none if creation failed, so we check if shape exists
             # before setting additional parameters
             if shape:
+                # If the shape is a resized grid, we need to update the top left mpos
+                if (
+                    shape_data.get("t", "") == "G"
+                    and "num_cols" in shape_data
+                    and "num_rows" in shape_data
+                ):
+                    # Check if the grid has been resized
+                    grid_resized = (
+                        shape_data["num_cols"] != shape.num_cols
+                        or shape_data["num_rows"] != shape.num_rows
+                    )
+                    if grid_resized:
+                        x, y = shape_data["screen_coord"][:2]
+                        mpos = self._ho.get_centred_point_from_coord(
+                            x, y, return_by_names=True
+                        )
+                        pos.append(mpos)
+                        centre_positions = self._get_grid_centre_positions(
+                            shape_data, x, y
+                        )
+                        # have to get centre position again for move_to_pos
+                        pos.append(centre_positions)
+
+                        shape.move_to_mpos(pos, shape_data["screen_coord"])
+
                 shape.update_from_dict(shape_data)
                 shape_dict = to_camel(shape.as_dict())
                 updated_shapes.append(shape_dict)
@@ -415,11 +446,17 @@ class SampleViewAdapter(AdapterBase):
         return {}
 
     def rotate_to(self, sid: str):
-        try:
-            self._ho.rotate_to(sid)
-        except Exception as e:
-            msg = "Rotate to shape failed"
-            raise RuntimeError(msg) from e
+        if sid:
+            shape = self._ho.get_shape(sid)
+            cp = shape.get_centred_position()
+            omega_value = round(float(cp.as_dict().get("omega", None)), 3)
+
+            if omega_value:
+                try:
+                    HWR.beamline.diffractometer.omega.set_value(omega_value)
+                except Exception as e:
+                    msg = "Rotate to shape failed"
+                    raise RuntimeError(msg) from e
 
         return {}
 
@@ -435,23 +472,42 @@ class SampleViewAdapter(AdapterBase):
             raise RuntimeError(msg) from e
 
     def abort_centring(self):
-        self._ho.cancel_centring()
+        try:
+            logging.getLogger("user_level_log").info("User canceled centring")
+            self._ho.cancel_centring()
+            self.centring_remove_current_point()
+            self._click_in_progress = False
+        except Exception:  # noqa: BLE001
+            logging.getLogger("MX3.HWR").warning("Canceling centring failed")
+
         return {}
 
     def click(self, x: float, y: float):
+        with self._click_lock:
+            if self._click_in_progress:
+                return {"clicksLeft": self.centring_clicks_left()}
+
+            self._click_in_progress = True
+
         if self._ho.current_centring_procedure:
             try:
-                self._ho.image_clicked(x, y)
                 self.centring_click()
-            except Exception:
+                self._ho.image_clicked(x, y)
+                HWR.beamline.diffractometer.wait_status_ready()
+            except Exception as ex:
                 logging.getLogger("MX3.HWR").exception("")
-                return {"clicksLeft": -1}
-
-        elif not self.centring_clicks_left():
+                msg = "Error while centring, please try again"
+                self._click_in_progress = False
+                self._ho.cancel_centring()
+                raise RuntimeError(msg) from ex
+        else:
             self.centring_reset_click_count()
             self._ho.cancel_centring()
-            self._ho.start_manual_centring(self._click_limit)
+            self._ho.start_manual_centring(
+                HWR.beamline.config.click_centring_num_clicks
+            )
 
+        self._click_in_progress = False
         return {"clicksLeft": self.centring_clicks_left()}
 
     def accept_centring(self):
@@ -467,7 +523,6 @@ class SampleViewAdapter(AdapterBase):
         if not self._ho.current_centring_procedure:
             msg = "Starting automatic centring"
             logging.getLogger("user_level_log").info(msg)
-
             self._ho.start_auto_centring()
         else:
             msg = "Could not starting automatic centring, already centring."
@@ -480,32 +535,35 @@ class SampleViewAdapter(AdapterBase):
             clicksLeft
         """
         if HWR.beamline.diffractometer.is_ready():
+            self.centring_reset_click_count()
+            self._error = False
             if self._ho.current_centring_procedure:
                 logging.getLogger("user_level_log").info(
                     "Aborting current centring ..."
                 )
-                self._ho.reject_centring()
-            msg = "Centring using %s-click centring"
-            logging.getLogger("user_level_log").info(
-                msg, HWR.beamline.config.click_centring_num_clicks
-            )
+                self._ho.cancel_centring()
+                self._click_in_progress = False
+            nb_clicks = HWR.beamline.config.click_centring_num_clicks
+            msg = f"Centring using {nb_clicks}-click centring"
+            logging.getLogger("user_level_log").info(msg)
 
-            self._ho.start_manual_centring(self._click_limit)
-
-            self.centring_reset_click_count()
+            self._ho.start_manual_centring(nb_clicks)
         else:
             logging.getLogger("user_level_log").warning(
-                "Diffractometer is busy, cannot start centering"
+                "Diffractometer is busy, cannot start centring"
             )
-            msg = "Diffractometer is busy, cannot start centering"
+            msg = "Diffractometer is busy, cannot start centring"
             raise RuntimeError(msg)
 
         return {"clicksLeft": self.centring_clicks_left()}
 
-    def set_centring_method(self, method):
+    def set_centring_method(self, method: int) -> dict:
         if method == CENTRING_METHOD.LOOP:
             msg = "Using automatic loop centring when mounting samples"
             HWR.beamline.queue_manager.centring_method = CENTRING_METHOD.LOOP
+        elif method == CENTRING_METHOD.FULLY_AUTOMATIC:
+            msg = "Using fully automatic centring when mounting samples"
+            HWR.beamline.queue_manager.centring_method = CENTRING_METHOD.FULLY_AUTOMATIC
         else:
             msg = "Using click centring when mounting samples"
             HWR.beamline.queue_manager.centring_method = CENTRING_METHOD.MANUAL

@@ -1,45 +1,46 @@
+import { FabricImage } from 'fabric';
 import { useCallback, useEffect } from 'react';
 import { Button } from 'react-bootstrap';
-import { useSelector } from 'react-redux';
 
 import { sendTakeSnapshot } from '../../api/sampleview';
+import { useAppSelector } from '../../ts-store';
 import styles from './SampleControls.module.css';
 import { download } from './utils';
-
-const { fabric } = globalThis;
 
 function SnapshotControl(props) {
   const { canvas } = props;
 
-  const proposal = useSelector((state) => state.login.selectedProposal);
+  const proposal = useAppSelector((state) => state.login.selectedProposal);
 
-  const currentSampleName = useSelector(({ queue, sampleGrid }) => {
-    const { currentSampleID } = queue;
+  const currentSampleName = useAppSelector(({ queue, sampleGrid }) => {
+    const { current: currentSampleID } = queue;
     return currentSampleID
       ? sampleGrid.sampleList[currentSampleID]?.sampleName
       : 'no-sample';
   });
 
-  const ratio = useSelector((state) => {
+  const ratio = useAppSelector((state) => {
     const { sourceScale, imageRatio } = state.sampleview;
     return sourceScale * imageRatio;
   });
 
   const takeSnapshot = useCallback(async () => {
     const img = document.querySelector('#sample-img');
-    const fimg = new fabric.Image(img);
+    const fimg = new FabricImage(img, { originX: 'left', originY: 'top' });
     fimg.scale(ratio);
 
-    canvas.setBackgroundImage(fimg);
-    canvas.renderAll();
+    const previousBG = canvas.backgroundImage;
+
+    canvas.backgroundImage = fimg;
+    canvas.requestRenderAll();
 
     const imgDataURI = canvas.toDataURL({
       format: 'jpeg',
       backgroundColor: null,
     });
 
-    canvas.setBackgroundImage(0);
-    canvas.renderAll();
+    canvas.backgroundImage = previousBG;
+    canvas.requestRenderAll();
 
     const filename = `${proposal}-${currentSampleName}.jpeg`;
     const processedImgBlob = await sendTakeSnapshot(imgDataURI);

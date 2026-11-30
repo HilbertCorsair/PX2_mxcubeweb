@@ -1,5 +1,3 @@
-import json
-
 from flask import (
     Blueprint,
     Response,
@@ -8,7 +6,7 @@ from flask import (
 )
 from mxcubecore import HardwareRepository as HWR
 
-from mxcubeweb.core.models.generic import SimpleNameValue
+from mxcubeweb.core.models.generic import GroupFolderModel, SettingNameValue
 
 
 # Disabling C901 function is too complex (19)
@@ -109,7 +107,7 @@ def init_route(app, server, url_prefix):  # noqa: C901
                 200: On success
                 409: On error, could not retrieve queue
         """
-        resp = jsonify(app.queue.queue_to_dict(include_lims_data=True))
+        resp = jsonify(app.queue.queue_to_dict())
         resp.status_code = 200
         return resp
 
@@ -131,11 +129,11 @@ def init_route(app, server, url_prefix):  # noqa: C901
     @bp.route("/<sid>/<tindex>/execute", methods=["PUT"])
     @server.require_control
     @server.restrict
-    def execute_entry_with_id(sid, tindex):
+    def execute_entry_with_id(sid: str, tindex: int):
         """Execute the entry at position (sampleID, task index) in queue.
 
-        :param str sid: sampleID
-        :param int tindex: task index of task within sample with id sampleID
+        :param sid: sampleID
+        :param tindex: task index of task within sample with id sampleID
 
         :statuscode: 200, no error
                     409, queue entry could not be executed
@@ -167,6 +165,7 @@ def init_route(app, server, url_prefix):  # noqa: C901
             {
                 "sampleOrder": queue.get("sample_order", []),
                 "sampleList": sample_list.get("sampleList", {}),
+                "addResults": queue.get("add_results", []),
             }
         )
         resp.status_code = 200
@@ -185,7 +184,7 @@ def init_route(app, server, url_prefix):  # noqa: C901
 
         model = app.queue.queue_update_item(sqid, tqid, data)
 
-        resp = jsonify(app.queue.queue_to_dict([model]))
+        resp = jsonify(app.queue.node_to_dict(model))
         resp.status_code = 200
 
         server.emit(
@@ -220,43 +219,6 @@ def init_route(app, server, url_prefix):  # noqa: C901
         )
 
         return Response(status=200)
-
-    @bp.route("/<sid>/<ti1>/<ti2>/swap", methods=["POST"])
-    @server.require_control
-    @server.restrict
-    def queue_swap_task_item(sid, ti1, ti2):
-        app.queue.swap_task_entry(sid, int(ti1), int(ti2))
-        server.emit(
-            "queue", {"Signal": "update", "message": "observers"}, namespace="/hwr"
-        )
-
-        return Response(status=200)
-
-    @bp.route("/<sample_id>", methods=["PUT"])
-    @server.require_control
-    @server.restrict
-    def update_sample(sample_id):
-        """Update a sample info.
-
-        :parameter node_id: entry identifier, integer. It can be a sample
-            or a task within a sample
-        :request Content-Type: application/json, object containing the
-            parameter(s) to be updated, any parameter not sent will
-            not be modified.
-        :statuscode: 200: no error
-        :statuscode: 409: sample info could not be updated, possibly because
-            the given sample does not exist in the queue
-        """
-        params = json.loads(request.data)
-        node_id = int(sample_id)
-
-        try:
-            app.queue.update_sample(node_id, params)
-            resp = jsonify({"QueueId": node_id})
-            resp.status_code = 200
-            return resp
-        except Exception:
-            return Response(status=409)
 
     @bp.route("/available_tasks", methods=["GET"])
     @server.restrict
@@ -294,10 +256,8 @@ def init_route(app, server, url_prefix):  # noqa: C901
     @server.restrict
     def set_num_snapshots():
         data = request.get_json()
-        app.queue.set_num_snapshots(data.get("numSnapshots", app.DEFAULT_NUM_SNAPSHOTS))
-        resp = jsonify(
-            {"numSnapshots": data.get("numSnapshots", app.DEFAULT_NUM_SNAPSHOTS)}
-        )
+        app.queue.set_num_snapshots(data["numSnapshots"])
+        resp = jsonify({"numSnapshots": data["numSnapshots"]})
         resp.status_code = 200
 
         return resp
@@ -306,9 +266,9 @@ def init_route(app, server, url_prefix):  # noqa: C901
     @server.require_control
     @server.restrict
     def set_group_folder():
-        path = request.get_json().get("path", "")
+        group_folder = GroupFolderModel(**request.get_json())
 
-        resp = jsonify(app.queue.set_group_folder(path))
+        resp = jsonify(app.queue.set_group_folder(group_folder))
         resp.status_code = 200
 
         return resp
@@ -335,7 +295,10 @@ def init_route(app, server, url_prefix):  # noqa: C901
     @server.require_control
     @server.restrict
     def set_setting():
-        result = app.queue.set_setting(SimpleNameValue(**request.json))
+        try:
+            result = app.queue.set_setting(SettingNameValue(**request.json))
+        except ValueError:
+            return Response(status=409)
 
         return jsonify({result[0]: result[1]}) if result else Response(status=409)
 

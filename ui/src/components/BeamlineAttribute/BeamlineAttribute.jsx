@@ -25,8 +25,8 @@ function BeamlineAttribute(props) {
   const valStr = Number.isNaN(numValue)
     ? '-'
     : format === 'expo'
-      ? numValue.toExponential(precision)
-      : numValue.toFixed(precision);
+    ? numValue.toExponential(precision)
+    : numValue.toFixed(precision);
 
   if (readonly) {
     return (

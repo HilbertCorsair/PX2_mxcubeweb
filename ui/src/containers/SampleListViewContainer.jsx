@@ -24,14 +24,7 @@ import {
   setEnabledSample,
   stopQueue,
 } from '../actions/queue';
-import { showConfirmCollectDialog } from '../actions/queueGUI';
-import {
-  filterAction,
-  getLimsSamples,
-  getSamplesList,
-  selectSamplesAction,
-  showGenericContextMenu,
-} from '../actions/sampleGrid';
+import { getLimsSamples, getSamplesList } from '../actions/sampleGrid';
 import { showTaskForm } from '../actions/taskForm';
 import TooltipTrigger from '../components/TooltipTrigger';
 import {
@@ -40,6 +33,10 @@ import {
   SAMPLE_LIST_VIEW_MODES,
 } from '../constants';
 import loader from '../img/loader.gif';
+import { showGenericMenu } from '../reducers/contextMenu';
+import { showConfirmCollectDialog } from '../reducers/queueGUI';
+import { filterSampleList } from '../reducers/sampleGrid';
+import { getSampleName } from '../utils';
 import QueueSettings from './QueueSettings';
 import SampleGridTableContainer from './SampleGridTableContainer';
 import styles from './SampleListViewContainer.module.css';
@@ -89,9 +86,9 @@ export default function SampleListViewContainer() {
         sampleChangerType.includes('FLEX') &&
         mode === SAMPLE_LIST_VIEW_MODES.graphical_view
       ) {
-        dispatch(filterAction({ cellFilter: '1' }));
+        dispatch(filterSampleList({ cellFilter: '1' }));
       } else {
-        dispatch(filterAction({ cellFilter: '' }));
+        dispatch(filterSampleList({ cellFilter: '' }));
       }
 
       localStorage.setItem('view-mode', mode);
@@ -316,10 +313,8 @@ export default function SampleListViewContainer() {
     const sample = sampleList[key];
     let fi = false;
     if (sample) {
-      const sampleFilter =
-        `${sample.sampleName} ${sample.proteinAcronym}`.toLowerCase();
-
-      fi = sampleFilter.includes(filterOptions.text.toLowerCase());
+      const filterText = filterOptions.text.trim().toLowerCase();
+      fi = getSampleName(sample).toLowerCase().includes(filterText);
 
       // eslint-disable-next-line no-bitwise
       fi &= mutualExclusiveFilterOption(
@@ -357,7 +352,7 @@ export default function SampleListViewContainer() {
       filterOptions.notInQueue ||
       filterOptions.collected ||
       filterOptions.notCollected ||
-      filterOptions.text.length > 0 ||
+      filterOptions.text.trim().length > 0 ||
       filterOptions.cellFilter !== '' ||
       filterOptions.puckFilter !== ''
     );
@@ -367,12 +362,12 @@ export default function SampleListViewContainer() {
    * Applies filter defined by user
    */
   function sampleGridFilter(e) {
-    let filterValue = e.target.value.trim();
+    let filterValue = e.target.value;
     if (e.target.type === 'checkbox') {
       filterValue = e.target.checked;
     }
 
-    dispatch(filterAction({ [e.target.id]: filterValue }));
+    dispatch(filterSampleList({ [e.target.id]: filterValue }));
 
     if (Number(e.target.value) > 2) {
       window.scroll({
@@ -388,7 +383,7 @@ export default function SampleListViewContainer() {
    */
   function sampleGridClearFilter() {
     dispatch(
-      filterAction({
+      filterSampleList({
         inQueue: false,
         notInQueue: false,
         collected: false,
@@ -445,7 +440,7 @@ export default function SampleListViewContainer() {
     for (const sampleID of sampleIDList) {
       if (inQueue(sampleID)) {
         // Do not remove currently mounted sample
-        if (queue.currentSampleID !== sampleID) {
+        if (queue.current !== sampleID) {
           samplesToRemove.push(sampleID);
         }
       } else {
@@ -511,14 +506,9 @@ export default function SampleListViewContainer() {
 
   function displayContextMenu(e, contextMenuID) {
     if (queue.queueStatus !== QUEUE_RUNNING) {
-      dispatch(showGenericContextMenu(true, contextMenuID, e.pageX, e.pageY));
+      dispatch(showGenericMenu({ id: contextMenuID, x: e.pageX, y: e.pageY }));
     }
 
-    const samplesListKeys = Object.keys(sampleList).filter((key) =>
-      applyFilter(key),
-    );
-
-    dispatch(selectSamplesAction(samplesListKeys));
     e.stopPropagation();
   }
 
@@ -548,7 +538,7 @@ export default function SampleListViewContainer() {
    */
   function startCollect() {
     navigate('/datacollection', { replace: true });
-    dispatch(showConfirmCollectDialog());
+    dispatch(showConfirmCollectDialog(true));
   }
 
   function getSynchronizationDropDownList() {
@@ -892,7 +882,7 @@ export default function SampleListViewContainer() {
                 variant="outline-secondary"
                 className={styles.actionBtn}
                 title="Context Menu to Add DC or Workflow to all filtered Samples Options"
-                disabled={Object.keys(sampleList).length === 0}
+                disabled={Object.keys(selected).length === 0}
                 onClick={(e) => {
                   displayContextMenu(e, 'samples-grid-table-context-menu-cell');
                 }}

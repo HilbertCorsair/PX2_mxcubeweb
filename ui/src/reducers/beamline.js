@@ -103,7 +103,7 @@ const INITIAL_STATE = {
   },
   // motors: {
   //   focus: { position: 0, state: 0, limits: [0, 1] },
-  //   phi: { position: 0, state: 0, limits: [0, 1] },
+  //   omega: { position: 0, state: 0, limits: [0, 1] },
   //   phiy: { position: 0, state: 0, limits: [0, 1] },
   //   phiz: { position: 0, state: 0, limits: [0, 1] },
   //   sampx: { position: 0, state: 0, limits: [0, 1] },
@@ -241,7 +241,9 @@ function beamlineReducer(state = INITIAL_STATE, action = {}) {
       state.beamlineActionsList.some((beamlineAction, i) => {
         if (beamlineAction.name === action.cmdName) {
           beamlineActionsList[i].state = action.state;
-          beamlineActionsList[i].data = action.data;
+          if (action.data !== undefined) {
+            beamlineActionsList[i].data = action.data;
+          }
 
           if (action.state === RUNNING) {
             beamlineActionsList[i].messages = [];
@@ -337,8 +339,7 @@ function beamlineReducer(state = INITIAL_STATE, action = {}) {
           end: false,
         },
       };
-      const plotsData = { ...state.plotsData };
-      plotsData[plotId] = [];
+      const plotsData = { ...state.plotsData, [plotId]: [] };
 
       return {
         ...state,
@@ -352,8 +353,7 @@ function beamlineReducer(state = INITIAL_STATE, action = {}) {
       if (action.fullDataSet) {
         plotsData[action.id] = action.data;
       } else {
-        const plotData = [...plotsData[action.id]];
-        plotData.push(...action.data);
+        const plotData = [...plotsData[action.id], ...action.data];
         plotsData[action.id] = plotData;
       }
       return { ...state, plotsData };

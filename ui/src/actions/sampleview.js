@@ -11,94 +11,22 @@ import {
   sendSetVideoSize,
   sendStartClickCentring,
 } from '../api/sampleview';
+import {
+  centringClicksLeft,
+  drawGrid,
+  saveImageSize,
+  setAperture,
+  setCurrentPhase,
+  showVideoMessageOverlay,
+  startClickCentring as startClickCentringAction,
+  stopClickCentring,
+} from '../reducers/sampleview';
+import {
+  addShape as addShapeAction,
+  deleteShape as deleteShapeAction,
+  updateShapes as updateShapesAction,
+} from '../reducers/shapes';
 import { showErrorPanel } from './general';
-
-export function setBeamInfo(info) {
-  return { type: 'SET_BEAM_INFO', info };
-}
-
-export function setCurrentPhase(phase) {
-  return { type: 'SET_CURRENT_PHASE', phase };
-}
-
-export function setImageRatio(clientWidth) {
-  return { type: 'SET_IMAGE_RATIO', clientWidth };
-}
-
-export function setOverlay(level) {
-  return { type: 'SET_OVERLAY', level };
-}
-
-function setAperture(size) {
-  return { type: 'SET_APERTURE', size };
-}
-
-export function setMotorStep(role, value) {
-  return { type: 'SET_MOTOR_STEP', role, value };
-}
-
-export function showContextMenu(
-  show,
-  shape,
-  pageX,
-  pageY,
-  sampleViewX,
-  sampleViewY,
-) {
-  return {
-    type: 'SHOW_CONTEXT_MENU',
-    show,
-    shape,
-    pageX,
-    pageY,
-    sampleViewX,
-    sampleViewY,
-  };
-}
-
-export function setPixelsPerMm(pixelsPerMm) {
-  return { type: 'SET_PIXELS_PER_MM', pixelsPerMm };
-}
-
-export function measureDistance(mode) {
-  return { type: 'MEASURE_DISTANCE', mode };
-}
-
-export function addDistancePoint(x, y) {
-  return { type: 'ADD_DISTANCE_POINT', x, y };
-}
-
-export function startClickCentringAction() {
-  return { type: 'START_CLICK_CENTRING' };
-}
-
-export function stopClickCentring() {
-  return { type: 'STOP_CLICK_CENTRING' };
-}
-
-function clearSelectedShapes() {
-  return { type: 'CLEAR_SELECTED_SHAPES' };
-}
-
-function addShapeAction(shape) {
-  return { type: 'ADD_SHAPE', shape };
-}
-
-export function updateShapesAction(shapes) {
-  return { type: 'UPDATE_SHAPES', shapes };
-}
-
-function deleteShapeAction(id) {
-  return { type: 'DELETE_SHAPE', id };
-}
-
-export function videoMessageOverlay(show, msg) {
-  return { type: 'SHOW_VIDEO_MESSAGE_OVERLAY', show, msg };
-}
-
-export function selectCamera(name) {
-  return { type: 'SELECT_CAMERA', name };
-}
 
 export function setVideoSize(width, height) {
   return async (dispatch, getState) => {
@@ -108,16 +36,14 @@ export function setVideoSize(width, height) {
     }
 
     const json = await sendSetVideoSize(width, height);
-    dispatch({
-      type: 'SAVE_IMAGE_SIZE',
-      width: json.imageWidth,
-      height: json.imageHeight,
-      pixelsPerMm: json.pixelsPerMm,
-      beamPosition: json.position,
-      sourceScale: json.scale,
-    });
-
-    globalThis.initJSMpeg();
+    dispatch(
+      saveImageSize({
+        width: json.imageWidth,
+        height: json.imageHeight,
+        pixelsPerMm: json.pixelsPerMm,
+        sourceScale: json.scale,
+      }),
+    );
   };
 }
 
@@ -129,10 +55,6 @@ export function updateMotorState(name, value) {
   return { type: 'UPDATE_MOTOR_STATE', name, value };
 }
 
-export function setShapes(shapes) {
-  return { type: 'SET_SHAPES', shapes };
-}
-
 export function toggleDrawGrid() {
   return async (dispatch, getState) => {
     const { sampleview, queue } = getState();
@@ -142,17 +64,12 @@ export function toggleDrawGrid() {
       await dispatch(abortCentring());
     }
 
-    if (!sampleview.drawGrid && !queue.currentSampleID) {
+    if (!sampleview.drawGrid && !queue.current) {
       dispatch(showErrorPanel(true, 'There is no sample mounted'));
       return;
     }
-
-    dispatch({ type: 'DRAW_GRID' });
+    dispatch(drawGrid());
   };
-}
-
-function centringClicksLeft(clicksLeft) {
-  return { type: 'CENTRING_CLICKS_LEFT', clicksLeft };
 }
 
 export function rotateToShape(sid) {
@@ -166,14 +83,21 @@ export function rotateToShape(sid) {
 }
 
 export function recordCentringClick(x, y) {
-  return async (dispatch, getState) => {
-    const { general } = getState();
-    const json = await sendRecordCentringClick(x, y);
+  return async (dispatch) => {
+    let json = {};
+
+    try {
+      json = await sendRecordCentringClick(x, y);
+    } catch {
+      dispatch(showErrorPanel(true, 'Error while centring, please try again'));
+      await dispatch(abortCentring());
+      return;
+    }
 
     const { clicksLeft } = json;
     dispatch(centringClicksLeft(clicksLeft));
 
-    let msg = `${general.clickCentringNumClicks}-Click Centring: <br />`;
+    let msg = `Click Centring: \n`;
     if (clicksLeft === 0) {
       // All clicks recorded: leave click mode so the next click on the image
       // does not restart the centring
@@ -184,14 +108,24 @@ export function recordCentringClick(x, y) {
     } else {
       msg += `Clicks left: ${clicksLeft}`;
     }
-    dispatch(videoMessageOverlay(true, msg));
+    dispatch(
+      showVideoMessageOverlay({
+        msg,
+        show: true,
+      }),
+    );
   };
 }
 
 export function acceptCentring() {
   return async (dispatch) => {
     await sendAcceptCentring();
-    dispatch(videoMessageOverlay(false, ''));
+    dispatch(
+      showVideoMessageOverlay({
+        msg: '',
+        show: false,
+      }),
+    );
   };
 }
 
@@ -240,20 +174,18 @@ export function deleteShape(id) {
   };
 }
 
-function unselectShapes(shapes) {
+function unselectShapes() {
   return (dispatch, getState) => {
-    const state = getState();
+    const { shapes, login } = getState();
 
-    if (state.login.user.inControl) {
-      const _shapes = [];
-      if (shapes.shapes !== undefined) {
-        const keys = Object.keys(shapes.shapes);
-        keys.forEach((k) => {
-          const aux = shapes.shapes[k];
-          aux.selected = false;
-          _shapes.push(aux);
-        });
-        dispatch(updateShapes(_shapes));
+    if (login.user.inControl) {
+      const deselectedShapes = Object.values(shapes.shapes).map((shape) => ({
+        ...shape,
+        selected: false,
+      }));
+
+      if (deselectedShapes.length > 0) {
+        dispatch(updateShapes(deselectedShapes));
       }
     }
   };
@@ -265,7 +197,7 @@ export function toggleCentring() {
 
     // Turn off grid drawing if active
     if (sampleview.drawGrid) {
-      dispatch({ type: 'DRAW_GRID' });
+      dispatch(drawGrid());
     }
 
     if (sampleview.clickCentring) {
@@ -278,11 +210,10 @@ export function toggleCentring() {
 
 function startClickCentring() {
   return async (dispatch, getState) => {
-    const { queue, shapes, general } = getState();
-    dispatch(clearSelectedShapes());
-    dispatch(unselectShapes(shapes));
+    const { queue, general } = getState();
+    dispatch(unselectShapes());
 
-    if (!queue.currentSampleID) {
+    if (!queue.current) {
       dispatch(showErrorPanel(true, 'There is no sample mounted'));
       return;
     }
@@ -293,23 +224,27 @@ function startClickCentring() {
     dispatch(startClickCentringAction());
     dispatch(centringClicksLeft(clicksLeft));
 
-    const msg = `${general.clickCentringNumClicks}-Click Centring: <br />${
+    const msg = `${general.clickCentringNumClicks}-Click Centring: \n${
       clicksLeft === 0
         ? 'Save centring or clicking on screen to restart'
         : `Clicks left: ${clicksLeft}`
     }`;
-
-    dispatch(videoMessageOverlay(true, msg));
+    dispatch(
+      showVideoMessageOverlay({
+        msg,
+        show: true,
+      }),
+    );
   };
 }
 
 export function abortCentring() {
   return async (dispatch) => {
-    dispatch(clearSelectedShapes());
+    dispatch(unselectShapes());
 
     await sendAbortCentring();
     dispatch(stopClickCentring());
-    dispatch(videoMessageOverlay(false, ''));
+    dispatch(showVideoMessageOverlay({ show: false, msg: '' }));
   };
 }
 

@@ -1,23 +1,8 @@
-/* eslint-disable react/destructuring-assignment */
 import { Col, Container, Row } from 'react-bootstrap';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
+import { useDispatch, useSelector } from 'react-redux';
+import { Navigate } from 'react-router-dom';
 
 import { executeCommand } from '../actions/beamline';
-import {
-  abort as haAbort,
-  harvestAndLoadCrystal,
-  harvestCrystal,
-  refresh as haRefresh,
-} from '../actions/harvester';
-import {
-  abort,
-  mountSample,
-  refresh,
-  scan,
-  select,
-  unmountSample,
-} from '../actions/sampleChanger';
 import GenericEquipment from '../components/Equipment/GenericEquipment';
 import GenericEquipmentControl from '../components/Equipment/GenericEquipmentControl';
 import Harvester from '../components/Equipment/Harvester';
@@ -27,17 +12,29 @@ import PlateManipulatorMaintenance from '../components/Equipment/PlateManipulato
 import SampleChanger from '../components/Equipment/SampleChanger';
 import SampleChangerMaintenance from '../components/Equipment/SampleChangerMaintenance';
 
-function EquipmentContainer(props) {
+function EquipmentContainer() {
+  const dispatch = useDispatch();
+
+  const beamline = useSelector((state) => state.beamline);
+  const scContents = useSelector((state) => state.sampleChanger.contents);
+  const scState = useSelector((state) => state.sampleChanger.state);
+  const haContents = useSelector((state) => state.harvester.contents);
+  const haState = useSelector((state) => state.harvester.state);
+  const isStaff = useSelector((state) => state.login.user.isstaff);
+  const showForStaffOnly = useSelector(
+    (state) => state.uiproperties?.equipment?.show_for_staff_only ?? false,
+  );
+
+  if (showForStaffOnly && !isStaff) {
+    return <Navigate to="/datacollection" replace />;
+  }
+
   return (
     <Container fluid className="mt-3">
       <Row className="d-flex">
         <Col sm={12}>
-          <GenericEquipment
-            state={props.sampleChangerState}
-            name={props.contents?.name}
-            initialOpen
-          >
-            {props.contents.name === 'PlateManipulator' ? (
+          <GenericEquipment state={scState} name={scContents?.name} initialOpen>
+            {scContents.name === 'PlateManipulator' ? (
               <Row className="row">
                 <Col sm={6}>
                   <PlateManipulator />
@@ -49,17 +46,7 @@ function EquipmentContainer(props) {
             ) : (
               <Row className="row">
                 <Col sm={6}>
-                  <SampleChanger
-                    state={props.sampleChangerState}
-                    loadedSample={props.loadedSample}
-                    select={props.select}
-                    load={props.mountSample}
-                    unload={props.unmountSample}
-                    abort={props.abort}
-                    scan={props.scan}
-                    contents={props.contents}
-                    refresh={props.refresh}
-                  />
+                  <SampleChanger />
                 </Col>
                 <Col sm={6}>
                   <SampleChangerMaintenance />
@@ -67,47 +54,43 @@ function EquipmentContainer(props) {
               </Row>
             )}
           </GenericEquipment>
-          {props.haContents.use_harvester ? (
+
+          {haContents.use_harvester && (
             <GenericEquipment
-              state={props.haState}
-              name={props.haContents?.name}
+              state={haState}
+              name={haContents?.name}
               initialOpen
             >
               <Row className="row">
                 <Col sm={9}>
-                  <Harvester
-                    state={props.haState}
-                    harvestCrystal={props.harvestCrystal}
-                    harvestAndLoadCrystal={props.harvestAndLoadCrystal}
-                    abort={props.haAbort}
-                    contents={props.haContents}
-                    handleRefresh={props.haRefresh}
-                  />
+                  <Harvester />
                 </Col>
                 <Col sm={3}>
                   <HarvesterMaintenance />
                 </Col>
               </Row>
             </GenericEquipment>
-          ) : null}
+          )}
+
           <Row>
             <Col sm={12}>
-              {Object.entries(props.beamline.hardwareObjects).map(([key]) => {
-                const obj = props.beamline.hardwareObjects[key];
-                if (
-                  !Array.isArray(obj.commands) &&
-                  Object.values(obj.commands).length > 0
-                ) {
+              {Object.entries(beamline.hardwareObjects)
+                .filter(
+                  ([, obj]) =>
+                    !Array.isArray(obj.commands) &&
+                    Object.values(obj.commands).length > 0,
+                )
+                .map(([key, obj]) => {
                   return (
                     <GenericEquipmentControl
-                      equipment={obj}
-                      executeCommand={props.executeCommand}
                       key={key}
+                      equipment={obj}
+                      executeCommand={(...args) =>
+                        dispatch(executeCommand(...args))
+                      }
                     />
                   );
-                }
-                return null;
-              })}
+                })}
             </Col>
           </Row>
         </Col>
@@ -116,37 +99,4 @@ function EquipmentContainer(props) {
   );
 }
 
-function mapStateToProps(state) {
-  return {
-    contents: state.sampleChanger.contents,
-    sampleChangerState: state.sampleChanger.state,
-    loadedSample: state.sampleChanger.loadedSample,
-
-    commands: state.sampleChangerMaintenance.commands,
-    commands_state: state.sampleChangerMaintenance.commands_state,
-    beamline: state.beamline,
-
-    haContents: state.harvester.contents,
-    haState: state.harvester.state,
-  };
-}
-
-function mapDispatchToProps(dispatch) {
-  return {
-    select: (address) => dispatch(select(address)),
-    mountSample: (address) => dispatch(mountSample(address)),
-    unmountSample: () => dispatch(unmountSample()),
-    scan: (container) => dispatch(scan(container)),
-    refresh: () => dispatch(refresh()),
-    abort: () => dispatch(abort()),
-    executeCommand: bindActionCreators(executeCommand, dispatch),
-
-    harvestCrystal: (address) => dispatch(harvestCrystal(address)),
-    harvestAndLoadCrystal: (address) =>
-      dispatch(harvestAndLoadCrystal(address)),
-    haRefresh: () => dispatch(haRefresh()),
-    haAbort: () => dispatch(haAbort()),
-  };
-}
-
-export default connect(mapStateToProps, mapDispatchToProps)(EquipmentContainer);
+export default EquipmentContainer;
