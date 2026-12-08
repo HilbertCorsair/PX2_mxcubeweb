@@ -6,7 +6,14 @@
 describe('PX2 sample view gestures', () => {
   beforeEach(() => {
     cy.loginWithControl();
-    cy.clearSamples(); // another test may have mounted a sample
+    // Another spec may have left samples (and a mounted one); on a fresh
+    // server the list is empty and "Clear sample list" is disabled.
+    cy.findByText('Samples').click();
+    cy.findByRole('button', { name: /Clear sample list/u }).then(($btn) => {
+      if (!$btn.prop('disabled')) {
+        cy.clearSamples();
+      }
+    });
     cy.findByRole('link', { name: /Data collection/u, hidden: true }).click();
     cy.mountSample();
     cy.findByRole('button', { name: 'Sample: test - test' }).should(
