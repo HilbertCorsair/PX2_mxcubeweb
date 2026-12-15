@@ -3,10 +3,14 @@
 describe('unattended collect', () => {
   beforeEach(() => {
     cy.loginWithControl();
-    cy.clearSamples();
-    cy.findByRole('link', { name: /Samples/u, hidden: true }).click();
-    cy.findByRole('button', { name: /Other LIMS Options/u }).click();
-    cy.findByRole('button', { name: /Get samples from SC/u }).click();
+    // On a fresh server the list is empty and "Clear sample list" is disabled
+    cy.findByText('Samples').click();
+    cy.findByRole('button', { name: /Clear sample list/u }).then(($btn) => {
+      if (!$btn.prop('disabled')) {
+        cy.clearSamples();
+      }
+    });
+    cy.findByRole('button', { name: /^Get samples$/u }).click();
   });
 
   it('edits the acquisition parameters and removes the task group', () => {
@@ -66,5 +70,7 @@ describe('unattended collect', () => {
     );
     cy.findByText('Sample-2:02').click();
     cy.findByText('Unattended collect (8/8)').should('be.visible');
+    // The time of the group and of its eight tasks
+    cy.findAllByText(/^\d+s$/u).should('have.length', 9);
   });
 });
