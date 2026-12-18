@@ -158,3 +158,4 @@ configuration:
     gphlworkflow: true
     test_collection: true
     unattendedcollect: true
+    test_mesh_collection: true

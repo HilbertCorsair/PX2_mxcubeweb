@@ -25,6 +25,7 @@ import {
   setImageRatio,
 } from '../../reducers/sampleview.js';
 import { selectSelectedShapeIds, setOverlay } from '../../reducers/shapes.js';
+import { selectGridRasters } from '../DataPublisher/gridSources';
 import SampleControls from '../SampleControls/SampleControls';
 import DrawGridPlugin from './DrawGridPlugin';
 import { GridGroup } from './FabricObjects/gridGroup.js';
@@ -912,13 +913,18 @@ class SampleImage extends React.Component {
     const fabricSelectables = [...makeLines(lines, imageRatio)];
 
     // Grids already defined (drawn), the most faded first so that those at
-    // the current omega are on top (see the pinned grids of DrawGridPlugin)
+    // the current omega are on top (see the pinned grids of DrawGridPlugin).
+    // Those with published data follow the user's choice to hide them.
+    this.drawGridPlugin.publishedRasters = this.props.gridRasters;
     Object.values(grids)
       .sort((a, b) => (b.fade || 0) - (a.fade || 0))
       .forEach((gd) => {
         let gridData = { ...gd };
+        const visible = this.props.gridRasters[gd.id]
+          ? gridData.userState !== 'HIDDEN'
+          : gridData.state !== 'HIDDEN';
 
-        if (gridData.state !== 'HIDDEN') {
+        if (visible) {
           this.drawGridPlugin.setScale(imageRatio);
           gridData = this.drawGridPlugin.setPixelsPerMM(pixelsPerMm, gridData);
           const { shapeGroup } = this.drawGridPlugin.shapeFromGridData(
@@ -1090,6 +1096,7 @@ function mapStateToProps(state) {
     sourceScale: state.sampleview.sourceScale,
     drawGrid: state.sampleview.drawGrid,
     selectedShapes: selectSelectedShapeIds(state),
+    gridRasters: selectGridRasters(state),
     pixelsPerMm: state.sampleview.pixelsPerMm,
     beamPosition: state.sampleview.beamPosition,
     beamShape: state.sampleview.beamShape,
