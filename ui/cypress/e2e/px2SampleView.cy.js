@@ -44,12 +44,18 @@ describe('PX2 sample view gestures', () => {
       .then((value) => {
         const omega = Number(value);
 
-        // Scroll up: +30 deg
+        // The demo omega starts anywhere within its limits (0 to 360):
+        // scroll the way that stays inside them. Up: +30 deg, down: -90 deg
+        const up = omega + 30 <= 360;
+
         cy.get('.canvas-container canvas')
           .last()
-          .trigger('wheel', { deltaY: -100 });
+          .trigger('wheel', { deltaY: up ? -100 : 100 });
         cy.wait('@setOmega').then(({ request }) => {
-          expect(request.body.value).to.be.closeTo(omega + 30, 0.01);
+          expect(request.body.value).to.be.closeTo(
+            up ? omega + 30 : omega - 90,
+            0.01,
+          );
         });
       });
   });
